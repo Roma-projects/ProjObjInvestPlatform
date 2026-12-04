@@ -1,54 +1,54 @@
-# Security deployment notes
+# Рекомендации по безопасному развёртыванию
 
-The repository has no Kubernetes workload, Ingress, NetworkPolicy, StorageClass, or Secret manifests. Compose hardening is configured in the repository; cluster controls below must be applied to the actual cluster before exposing it.
+В репозитории нет манифестов Kubernetes для рабочих нагрузок, Ingress, NetworkPolicy, StorageClass или Secret. Усиление безопасности Compose настроено в репозитории; перечисленные ниже меры для кластера необходимо применить непосредственно в кластере до его публикации.
 
-## Kubernetes TLS and network boundaries
+## TLS в Kubernetes и сетевые границы
 
-- Configure a TLS certificate on the public Ingress, redirect HTTP to HTTPS, and set HSTS at the TLS edge. Point the Ingress Service to Nginx port `8080`.
-- Restrict Nginx to traffic from the Ingress/load balancer. The Ingress must overwrite `X-Forwarded-Proto` and `X-Forwarded-For`; add only its real source CIDRs to `nginx/trusted-proxies.conf`. Otherwise client IP rate limits will see the proxy address, or forwarded headers could be spoofed.
-- Ingress TLS termination encrypts browser→Ingress only. It does not encrypt Ingress→Nginx or pod-to-pod connections. Use a service mesh with strict mTLS for all service traffic, or configure TLS on each backend and point service URLs/DSNs at verified TLS endpoints. Keep certificate verification enabled and provide the right CA bundle.
-- Apply default-deny NetworkPolicies in the application namespace and allow only the required flows: Ingress→Nginx; Nginx→Gateway/Notification; Gateway→API services; each service→its own database/cache plus the required broker and external providers. Database, Redis, and RabbitMQ services should have no public Service or host port.
-- Store JWT, service-to-service and datastore passwords in Kubernetes Secrets backed by encryption at rest/KMS and narrow RBAC, or an external secret manager. Enable encryption at rest for etcd and persistent volumes at the cluster/provider layer. Docker named volumes in local Compose are not encrypted.
+- Настройте TLS-сертификат на публичном Ingress, перенаправление HTTP на HTTPS и HSTS на TLS-узле. Направьте Service Ingress на порт Nginx `8080`.
+- Ограничьте доступ к Nginx трафиком от Ingress/балансировщика нагрузки. Ingress должен перезаписывать `X-Forwarded-Proto` и `X-Forwarded-For`; добавьте в `nginx/trusted-proxies.conf` только фактические CIDR-диапазоны источников Ingress. Иначе ограничение частоты запросов по IP будет видеть адрес прокси, а заголовки пересылки можно будет подделать.
+- Завершение TLS на Ingress шифрует только соединение браузер→Ingress. Соединения Ingress→Nginx и между подами оно не шифрует. Используйте service mesh со строгим mTLS для всего трафика между сервисами либо настройте TLS на каждом backend и укажите для URL/DSN сервисов проверенные TLS-адреса. Не отключайте проверку сертификатов и настройте правильный пакет доверенных CA.
+- Примените в пространстве имён приложения NetworkPolicy с политикой «запрещено всё по умолчанию» и разрешите только необходимые потоки: Ingress→Nginx; Nginx→Gateway/Notification; Gateway→API-сервисы; каждый сервис→собственная база/кэш, необходимый брокер и внешние провайдеры. Для сервисов базы данных, Redis и RabbitMQ не должно быть публичных Service или портов хоста.
+- Храните пароли JWT, межсервисного взаимодействия и хранилищ данных в Kubernetes Secret с шифрованием при хранении (encryption at rest/KMS) и ограниченным RBAC либо во внешнем менеджере секретов. Включите шифрование etcd и постоянных томов на уровне кластера/провайдера. Именованные Docker-тома в локальном Compose не зашифрованы.
 
-The application URL settings accept HTTPS/TLS schemes (`https://`, `rediss://`, `amqps://`, Mongo `tls=true`, and PostgreSQL `ssl=require`) so they can target TLS-enabled cluster services. Compose defaults use private bridge networking for development and do not provide end-to-end service mTLS or encrypted volumes.
+Настройки URL приложения поддерживают схемы HTTPS/TLS (`https://`, `rediss://`, `amqps://`, `tls=true` для Mongo и `ssl=require` для PostgreSQL), поэтому их можно направить на TLS-сервисы кластера. Настройки Compose по умолчанию используют частные bridge-сети для разработки и не обеспечивают сквозной mTLS между сервисами или шифрование томов.
 
-### What Compose exposes and encrypts
+### Что Compose публикует и шифрует
 
-- `nginx` is the public HTTP entry point on `${HTTP_PORT:-8080}`. Compose serves local development over plain HTTP; it is not a production TLS terminator.
-- MongoDB and RabbitMQ Management are published only on host loopback (`127.0.0.1:${MONGO_PORT:-27017}` and `127.0.0.1:${RABBITMQ_UI_PORT:-15672}`). They are reachable from the Docker host, not from remote hosts by default. PostgreSQL, Redis, RabbitMQ AMQP, Tinode, and application ports have no host port mapping.
-- App containers join the private `backend` bridge; Nginx joins both `edge` and `backend`. These are Compose network boundaries, not per-service NetworkPolicies: peers on `backend` can generally reach one another. Use Kubernetes NetworkPolicies or a firewall/service mesh for per-workload allow-lists.
-- PostgreSQL starts with TLS enabled and generated self-signed server material in `postgres_tls`. Tinode uses HTTPS internally with certificate verification enabled at Nginx. Do not interpret this as universal verified TLS: most Compose PostgreSQL application DSNs and RabbitMQ/MongoDB URLs use their non-TLS schemes, and Compose does not configure service mTLS. Configure verified TLS and CA trust explicitly for production endpoints.
-- `postgres_data`, `mongo_data`, `redis_data`, and `rabbitmq_data` hold datastore state. `public_uploads`, `private_uploads`, `auth_avatars`, `parsers_storage`, and `messaging_uploads` hold files. `postgres_tls` and `tinode_tls` hold generated certificates/keys. None of the Docker volumes is encrypted by Compose.
+- `nginx` — публичная HTTP-точка входа на `${HTTP_PORT:-8080}`. Compose обслуживает локальную разработку по обычному HTTP и не является TLS-терминатором для production.
+- MongoDB и RabbitMQ Management опубликованы только на loopback хоста (`127.0.0.1:${MONGO_PORT:-27017}` и `127.0.0.1:${RABBITMQ_UI_PORT:-15672}`). По умолчанию они доступны с хоста Docker, но не с удалённых машин. У PostgreSQL, Redis, RabbitMQ AMQP, Tinode и портов приложений нет опубликованных портов хоста.
+- Контейнеры приложений подключены к частной bridge-сети `backend`; Nginx подключён и к `edge`, и к `backend`. Это границы сетей Compose, а не отдельные NetworkPolicy для каждого сервиса: узлы сети `backend` в целом могут обращаться друг к другу. Для списков разрешений на уровне отдельных рабочих нагрузок используйте Kubernetes NetworkPolicy, межсетевой экран или service mesh.
+- PostgreSQL запускается с включённым TLS и сгенерированными самоподписанными серверными файлами в `postgres_tls`. Tinode использует внутри HTTPS, а Nginx проверяет сертификат. Это не означает, что TLS с проверкой сертификатов настроен повсеместно: большинство DSN приложений PostgreSQL и URL RabbitMQ/MongoDB в Compose используют схемы без TLS, а Compose не настраивает mTLS между сервисами. Для production явно настройте TLS с проверкой сертификатов и доверием к CA.
+- `postgres_data`, `mongo_data`, `redis_data` и `rabbitmq_data` содержат состояние хранилищ данных. `public_uploads`, `private_uploads`, `auth_avatars`, `parsers_storage` и `messaging_uploads` содержат файлы. `postgres_tls` и `tinode_tls` содержат сгенерированные сертификаты/ключи. Compose не шифрует ни один из этих Docker-томов.
 
-## Fresh local deployment / destructive reset
+## Чистое локальное развёртывание / разрушительный сброс
 
-Use this only when intentionally discarding **all** data for this Compose project. The reset deletes PostgreSQL and MongoDB records (including users, listings, moderation cases, messages, and catalog), Redis state, RabbitMQ queues, uploaded files, parser/Tinode media, and generated TLS certificates in the project's named volumes. It does not rotate `.env` secrets or delete images. Back up anything that must survive first.
+Используйте эту процедуру только если намерены удалить **все** данные данного проекта Compose. Сброс удалит записи PostgreSQL и MongoDB (включая пользователей, объявления, дела модерации, сообщения и каталог), состояние Redis, очереди RabbitMQ, загруженные файлы, медиа парсера/Tinode и сгенерированные TLS-сертификаты в именованных томах проекта. Секреты `.env` не будут обновлены, образы не будут удалены. Сначала сделайте резервную копию всего, что необходимо сохранить.
 
-Run from the repository root in PowerShell 7. The command sequence removes only resources belonging to the Compose project `real-estate-business-platform`; it does not run a global Docker volume prune.
+Запускайте команды из корня репозитория в PowerShell 7. Последовательность удаляет только ресурсы проекта Compose `real-estate-business-platform`; глобальная очистка Docker-томов не выполняется.
 
 ```powershell
 docker compose config --quiet
-if ($LASTEXITCODE -ne 0) { throw 'Compose configuration is invalid; refusing destructive reset.' }
+if ($LASTEXITCODE -ne 0) { throw 'Конфигурация Compose некорректна; разрушительный сброс отменён.' }
 
 docker compose down --volumes --remove-orphans
-if ($LASTEXITCODE -ne 0) { throw 'Could not stop/remove this Compose project.' }
+if ($LASTEXITCODE -ne 0) { throw 'Не удалось остановить/удалить ресурсы этого проекта Compose.' }
 
-# Rebuild every locally-built service from current source and refresh base images.
+# Пересобрать все локально собираемые сервисы из текущего исходного кода и обновить базовые образы.
 docker compose build --pull --no-cache
-if ($LASTEXITCODE -ne 0) { throw 'Image build failed; do not start the deployment.' }
+if ($LASTEXITCODE -ne 0) { throw 'Сборка образов завершилась ошибкой; не запускайте развёртывание.' }
 
-# Creates clean volumes. Compose waits for TLS generation, PostgreSQL/MongoDB,
-# bootstrap jobs, permissions, and service health checks using depends_on.
+# Создаёт чистые тома. Compose ожидает генерацию TLS, запуск PostgreSQL/MongoDB,
+# задачи инициализации, настройку прав и проверки готовности сервисов через depends_on.
 docker compose up --detach --force-recreate --remove-orphans
-if ($LASTEXITCODE -ne 0) { throw 'Compose deployment did not start successfully.' }
+if ($LASTEXITCODE -ne 0) { throw 'Не удалось успешно запустить развёртывание Compose.' }
 
 docker compose ps --all
 docker compose logs --tail 100 postgres-bootstrap mongo-bootstrap volume-permissions
 ```
 
-Before running the reset, verify `.env` and every service-local `.env` referenced by Compose. Generate missing local values once with `pwsh -ExecutionPolicy Bypass -File scripts/generate-local-secrets.ps1`; do not use `-Rotate` as part of a volume reset unless rotating credentials is separately intended. Existing `.env` values are preserved, and database bootstrap provisions fresh roles/users from those values. The repository's legacy Mongo migration job is **not** part of this fresh-volume procedure: `mongo` initializes its root account on an empty volume, then `mongo-bootstrap` creates service-specific users. Do not run the legacy unauthenticated-volume migration against a newly initialized authenticated database.
+Перед сбросом проверьте `.env` и все локальные `.env` сервисов, на которые ссылается Compose. Однократно создайте отсутствующие локальные значения командой `pwsh -ExecutionPolicy Bypass -File scripts/generate-local-secrets.ps1`; не используйте `-Rotate` при сбросе томов, если обновление учётных данных не является отдельной целью. Существующие значения `.env` сохраняются, инициализация баз данных создаёт новые роли/пользователей на их основе. Устаревшая задача миграции Mongo в репозитории **не** входит в процедуру создания чистых томов: `mongo` инициализирует root-аккаунт на пустом томе, после чего `mongo-bootstrap` создаёт учётные записи сервисов. Не запускайте миграцию старого тома без аутентификации поверх только что инициализированной базы с включённой аутентификацией.
 
-Validation after startup:
+Проверка после запуска:
 
 ```powershell
 docker compose ps --all
@@ -57,11 +57,11 @@ docker compose exec mongo mongosh --quiet --username $((Select-String '^MONGO_RO
 Invoke-WebRequest http://localhost:8080/health
 ```
 
-The database checks above use values from the local root `.env`; do not paste their output or `.env` contents into issue trackers. A running container is not by itself a successful health check: inspect `docker compose ps --all` and service logs for failed health checks or bootstrap jobs.
+Приведённые проверки баз данных используют значения из локального корневого `.env`; не публикуйте их вывод или содержимое `.env` в системах отслеживания ошибок. Сам факт запуска контейнера не означает успешную проверку работоспособности: проверьте `docker compose ps --all` и журналы сервисов на предмет ошибок проверок готовности и задач инициализации.
 
-## Pod security context
+## Контекст безопасности Pod
 
-All Python Docker images run as UID/GID `10001`, with a read-only root filesystem, no privilege escalation, dropped Linux capabilities, and writable `/tmp` only in Compose. Nginx uses the unprivileged image. Tinode runs as UID/GID `1000:1000` (matching its TLS and uploads ownership) with no-new-privileges and all capabilities dropped. Its upstream entrypoint writes under `/opt/tinode`, `/var/log`, and `/botdata`, so the image assigns those runtime paths to that non-root user; its root filesystem remains writable. For Kubernetes, use writable volumes for the required Tinode runtime paths or provide a wrapper before enforcing `readOnlyRootFilesystem`. Apply the equivalent settings to every other container and init container:
+Все Python Docker-образы запускаются с UID/GID `10001`, с файловой системой корня только для чтения, без повышения привилегий, с удалёнными Linux capabilities и доступной для записи только `/tmp` в Compose. Nginx использует непривилегированный образ. Tinode запускается с UID/GID `1000:1000` (в соответствии с владельцем TLS и загруженных файлов), с `no-new-privileges` и удалёнными всеми capabilities. Скрипт запуска Tinode записывает данные в `/opt/tinode`, `/var/log` и `/botdata`, поэтому образ назначает эти runtime-пути непривилегированному пользователю; корневая файловая система остаётся доступной для записи. Для Kubernetes предоставьте записываемые тома для необходимых runtime-путей Tinode либо используйте обёртку, прежде чем включать `readOnlyRootFilesystem`. Примените эквивалентные настройки ко всем остальным контейнерам и init-контейнерам:
 
 ```yaml
 securityContext:
@@ -76,21 +76,21 @@ securityContext:
     drop: ["ALL"]
 ```
 
-Set `fsGroup: 10001` or use a narrowly scoped volume-permissions init container for Listing uploads, Auth avatars, and Parser storage. Nginx uses UID `101`. Do not run the application containers privileged.
+Установите `fsGroup: 10001` или используйте init-контейнер с ограниченными правами для настройки томов загрузок Listing, аватаров Auth и хранилища Parser. Nginx использует UID `101`. Не запускайте контейнеры приложений с привилегиями.
 
-## Application protections in this repository
+## Защиты приложения в этом репозитории
 
-- Auth signs access/refresh JWTs with an RSA private key; only Auth receives it. Gateway has the corresponding public key and verifies RS256, so compromise of Gateway or another API service does not permit token signing. Gateway checks account blocks and moderator roles, strips caller-supplied identity headers, and uses a different 256-bit service token for each downstream. Auth↔Moderation and Listing↔Moderation use separate service tokens.
-- The switch from HS256 invalidates existing access, refresh, and email-verification JWTs. Deploy the matching key pair to Auth and Gateway together; users must sign in again after deployment.
-- Auth email verification uses an 8-digit one-time code bound to a short-lived challenge cookie, invalidates prior codes, allows five invalid guesses per challenge, and limits verification requests by IP. Email delivery has its own per-address limits.
-- PostgreSQL roles/databases, MongoDB users/databases, and Redis ACL users are separated by service. Bootstrap jobs migrate existing PostgreSQL ownership and create MongoDB application users without removing data. Tinode is initialized by its upstream `init-db`: `tinode_app` has PostgreSQL `CREATEDB` (not superuser) and an empty `tinode_app` bootstrap database, because Tinode first connects to the username-named default database before creating `tinode_db`. Tinode's generated config is written under the container's writable `/tmp`; review `CREATEDB` if sharing a PostgreSQL cluster.
-- User values in SQLAlchemy operations are bound parameters. The few fixed SQL statements in migration bootstrap are constants; the moderation database name is restricted to alphanumerics/underscore before quoting.
-- Public raster uploads are decoded and re-encoded, limited to 25 million pixels, and stripped of metadata. PDF/MP4/MOV signatures are checked; uploads are streamed with size limits and IP rate limits.
-- Python dependencies still use broad lower-bound requirements rather than a committed lockfile. CI must resolve and run an automated vulnerability audit on every dependency update and on a schedule; a successful audit is required before release.
+- Auth подписывает access/refresh JWT закрытым RSA-ключом; только Auth получает этот ключ. Gateway располагает соответствующим открытым ключом и проверяет RS256, поэтому компрометация Gateway или другого API-сервиса не позволяет подписывать токены. Gateway проверяет блокировки аккаунта и роли модератора, удаляет переданные клиентом заголовки идентификации и использует отдельный 256-битный сервисный токен для каждого нижестоящего сервиса. Auth↔Moderation и Listing↔Moderation используют разные сервисные токены.
+- Переход с HS256 делает недействительными существующие access-, refresh- и email-verification JWT. Разверните соответствующую пару ключей одновременно в Auth и Gateway; после развёртывания пользователям потребуется снова войти в систему.
+- Для подтверждения электронной почты Auth использует одноразовый 8-значный код, связанный с короткоживущей cookie вызова; предыдущие коды аннулируются. На одну попытку подтверждения допускается пять неверных догадок, а число запросов подтверждения ограничивается по IP. Для отправки писем установлены отдельные лимиты на адрес.
+- Роли/базы PostgreSQL, пользователи/базы MongoDB и пользователи ACL Redis разделены по сервисам. Задачи инициализации переносят существующее владение PostgreSQL и создают пользователей приложений MongoDB, не удаляя данные. Tinode инициализируется штатной задачей `init-db`: `tinode_app` имеет право PostgreSQL `CREATEDB` (но не является суперпользователем) и пустую bootstrap-базу `tinode_app`, поскольку сначала Tinode подключается к базе с именем пользователя по умолчанию, а затем создаёт `tinode_db`. Сгенерированная конфигурация Tinode записывается в доступную для записи `/tmp` контейнера; если кластер PostgreSQL используется совместно, проверьте необходимость `CREATEDB`.
+- Значения пользователя в операциях SQLAlchemy передаются как связанные параметры. Несколько фиксированных SQL-запросов при инициализации миграций заданы константами; имя базы модерации ограничено буквами/цифрами и подчёркиванием до заключения в кавычки.
+- Публичные растровые изображения декодируются и кодируются заново, ограничены 25 миллионами пикселей, а метаданные удаляются. Сигнатуры PDF/MP4/MOV проверяются; файлы загружаются потоково с ограничениями размера и частоты запросов по IP.
+- Для зависимостей Python используются широкие минимальные версии, а не закоммиченный lock-файл. CI должен разрешать версии и выполнять автоматическую проверку уязвимостей при каждом обновлении зависимостей и по расписанию; успешная проверка обязательна перед выпуском.
 
-## Existing MongoDB volume migration (preserve data)
+## Миграция существующего тома MongoDB (с сохранением данных)
 
-The previous Compose configuration used MongoDB without authentication. Before recreating `mongo` with `--auth`, use the existing running MongoDB container (still on the old, unauthenticated Compose configuration) and the new root `.env` values:
+В предыдущей конфигурации Compose MongoDB работала без аутентификации. Прежде чем пересоздавать `mongo` с `--auth`, используйте уже запущенный контейнер MongoDB (всё ещё на старой конфигурации Compose без аутентификации) и новые значения корневого `.env`:
 
 ```powershell
 docker compose run --rm --no-deps mongo-legacy-auth-migration
@@ -98,10 +98,10 @@ docker compose up -d --force-recreate mongo
 docker compose up --build -d
 ```
 
-The migration job creates the MongoDB admin user and per-database application users in the existing data volume. It is idempotent. If the unauthenticated MongoDB container is already stopped, start the old configuration first; do not start an old data volume with `--auth` before the first admin user has been created.
+Задача миграции создаёт пользователя MongoDB admin и пользователей приложений для отдельных баз в существующем томе с данными. Она идемпотентна. Если контейнер MongoDB без аутентификации уже остановлен, сначала запустите старую конфигурацию; не запускайте старый том данных с `--auth`, пока не будет создан первый пользователь admin.
 
-For a **preserve-data** upgrade, `postgres-bootstrap` runs on startup and creates/upgrades the app roles, databases, and ownership in place. It does not drop databases or volumes. Do not use that migration procedure together with the destructive fresh-volume reset above.
+При обновлении **с сохранением данных** `postgres-bootstrap` запускается при старте и на месте создаёт/обновляет роли, базы и владельцев приложений. Он не удаляет базы данных или тома. Не совмещайте эту процедуру миграции с описанным выше разрушительным сбросом для чистого тома.
 
-## Dependency audit
+## Аудит зависимостей
 
-Requirements are not pinned, so this repository cannot claim a fixed CVE inventory. Resolve compatible versions into a reviewed lockfile and run `pip-audit` against that lockfile in CI before production release. Update the lockfile and scan report as part of dependency upgrades.
+Требования не закреплены точными версиями, поэтому этот репозиторий не может гарантировать конкретный список CVE. Разрешите совместимые версии в проверенный lock-файл и перед выпуском в production запускайте в CI `pip-audit` для этого файла. Обновляйте lock-файл и отчёт проверки при каждом обновлении зависимостей.

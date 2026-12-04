@@ -361,7 +361,7 @@ async function connectNotificationSocket() {
   }
 }
 
-async function initializeNotificationCenter() {
+async function initializeNotificationCenter(user) {
   const buttons = $$('.page-head__bell, .hero__bell, .detail__bell');
   const hasNotificationPanel = buttons.length > 0;
   if (!hasNotificationPanel && !$('#messages-app')) return;
@@ -398,10 +398,6 @@ async function initializeNotificationCenter() {
     });
   }
 
-  let user = loadedUser;
-  if (!user) {
-    try { user = await resolveCurrentUser(); } catch { user = null; }
-  }
   notificationAuthenticated = Boolean(user);
   if (!notificationAuthenticated) {
     notificationStatus = 'ready';
@@ -3849,36 +3845,40 @@ const protectedPages = new Set([
 
 async function start() {
   const page = pageName();
+  let activeUser = loadedUser;
+  let userResolved = Boolean(activeUser);
   if (protectedPages.has(page)) {
-    let user = null;
     try {
-      user = await resolveCurrentUser();
+      activeUser = await resolveCurrentUser();
     } catch {
       // Protected pages fail closed when the session cannot be verified.
     }
-    if (!user) {
-      location.replace('index.html');
-      return;
-    }
-    loadedUser = user;
-    if (page !== 'messages.html') {
-      void provisionTinodeAccount().catch((error) => console.warn('Tinode provisioning will retry on next page load:', error.message));
+    userResolved = true;
+    if (!activeUser) {
+      if (page !== 'messages.html') {
+        location.replace('index.html');
+        return;
+      }
+    } else {
+      loadedUser = activeUser;
     }
   }
 
   bindGlobalUi();
-  await initializeNotificationCenter();
-  const activeUser = loadedUser || await resolveCurrentUser().catch(() => null);
+  if (!userResolved) activeUser = await resolveCurrentUser().catch(() => null);
   if (activeUser) {
     loadedUser = activeUser;
-    void provisionTinodeAccount().catch((error) => console.warn('Tinode provisioning will retry on a later visit:', error.message));
-    void refreshMessageBadges();
+    if (page !== 'messages.html') {
+      void provisionTinodeAccount().catch((error) => console.warn('Tinode provisioning will retry on a later visit:', error.message));
+      void refreshMessageBadges();
+    }
   }
+  await initializeNotificationCenter(activeUser);
   registerAuthForms();
   await applyModeratorCatalogNavigation();
   bindCatalog();
   bindCreateListing();
-  bindMessages();
+  if (page !== 'messages.html') bindMessages();
 
   if (page === 'index.html') bindHome();
   if (page === 'favorites.html') loadFavorites();
@@ -3888,7 +3888,6 @@ async function start() {
   if (page === 'moderation-queue.html') loadModerationQueue();
   if (page === 'moderation-detail.html') bindModerationDetail();
   if (page === 'blacklist.html') bindBlacklist();
-  if (page === 'messages.html') loadMessages();
 }
 
 start();

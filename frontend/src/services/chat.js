@@ -8,7 +8,13 @@ let currentUserId;
 let tinodeApiKey;
 
 export function getTinode() {
-  if (!tinodeReady) tinodeReady = connectTinode();
+  if (!tinodeReady) {
+    const pending = connectTinode().catch((error) => {
+      if (tinodeReady === pending) tinodeReady = null;
+      throw error;
+    });
+    tinodeReady = pending;
+  }
   return tinodeReady;
 }
 
@@ -20,7 +26,7 @@ async function connectTinode() {
   const Tinode = window.tinode?.Tinode || window.tinode?.default || window.Tinode;
   if (!Tinode) throw new Error('Tinode SDK не загружен. Обновите страницу или повторите позже.');
 
-  tinodeClient = new Tinode({
+  const client = new Tinode({
     appName: 'MieroVenture',
     apiKey: cfg.api_key,
     host: `${location.host}/tinode`,
@@ -28,14 +34,17 @@ async function connectTinode() {
     transport: 'ws',
     persist: true,
   });
-  await tinodeClient.connect();
-  await tinodeClient.login('basic', btoa(unescape(encodeURIComponent(getAccessToken()))));
-  currentUserId = tinodeClient.getCurrentUserID();
-  tinodeClient.onDisconnect = () => {
+  tinodeClient = client;
+  await client.connect();
+  await client.login('basic', btoa(unescape(encodeURIComponent(getAccessToken()))));
+  currentUserId = client.getCurrentUserID();
+  client.onDisconnect = () => {
+    if (tinodeClient !== client) return;
     tinodeReady = null;
     tinodeClient = null;
+    currentUserId = null;
   };
-  return tinodeClient;
+  return client;
 }
 
 function loadTinodeSdk() {

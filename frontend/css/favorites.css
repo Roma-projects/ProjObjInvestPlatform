@@ -8,6 +8,9 @@
 /* цена бордовая, как в макете */
 .favorites .listing__price { color: var(--color-primary); }
 
+/* Скрываем статические демо-карточки до загрузки реальных избранных объявлений. */
+.favorites .listings > .listing:not([data-listing-id]) { display: none; }
+
 /* ---------- Сердечко в карточке ---------- */
 .listing__fav {
   display: grid;

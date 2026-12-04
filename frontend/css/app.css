@@ -70,8 +70,12 @@
   width: 28px;
   height: 28px;
   place-items: center;
+  padding: 0;
+  border: 0;
   border-radius: 50%;
+  background: transparent;
   color: inherit;
+  cursor: pointer;
   font: 300 24px/1 system-ui, sans-serif;
 }
 .notification-center__close:hover { background: rgba(248, 240, 227, .14); }
@@ -94,7 +98,13 @@
   gap: 6px;
   padding: 14px 16px 14px 30px;
   border-bottom: 1px solid rgba(103, 73, 62, .12);
+  border-top: 0;
+  border-right: 0;
+  border-left: 0;
+  background: #fffdf9;
   color: inherit;
+  cursor: pointer;
+  font: inherit;
   text-align: left;
   transition: background var(--transition-fast);
 }

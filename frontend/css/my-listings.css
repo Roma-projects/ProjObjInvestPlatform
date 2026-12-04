@@ -65,6 +65,9 @@
 /* цена в этом списке бордовая, как в макете */
 .my-listings .listing__price { color: var(--color-primary); }
 
+/* Скрываем статические демо-карточки до загрузки объявлений пользователя. */
+.my-listings .listings > .listing:not([data-listing-id]) { display: none; }
+
 /* «На модерации» и «Архив» — тот же бордовый контур, что и в профиле */
 .status--moderation,
 .status--archive { border-color: var(--color-primary); color: var(--color-primary); }

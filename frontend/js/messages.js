@@ -1,4 +1,3 @@
-import { me } from '../src/services/auth.js';
 import { getAccessToken, restoreSession } from '../src/services/api.js';
 import {
   getConversation,
@@ -65,19 +64,33 @@ function renderConversations() {
     avatar.textContent = (conversation.title || 'П').slice(0, 1).toLocaleUpperCase('ru-RU');
     const detail = document.createElement('span');
     detail.className = 'conversation-details';
+    const titleRow = document.createElement('span');
+    titleRow.className = 'conversation-row';
     const name = document.createElement('span');
     name.className = 'conversation-title';
     name.textContent = conversation.title || 'Пользователь';
+    titleRow.append(name);
+    if (conversation.last_message_at) {
+      const time = document.createElement('time');
+      time.className = 'conversation-time';
+      const timestamp = new Date(conversation.last_message_at);
+      if (!Number.isNaN(timestamp.getTime())) time.dateTime = timestamp.toISOString();
+      time.textContent = formatConversationTime(conversation.last_message_at);
+      titleRow.append(time);
+    }
+    const previewRow = document.createElement('span');
+    previewRow.className = 'conversation-row';
     const preview = document.createElement('span');
     preview.className = 'conversation-preview';
     preview.textContent = conversation.last_message?.text || 'Новый диалог';
-    detail.append(name, preview);
+    previewRow.append(preview);
+    detail.append(titleRow, previewRow);
     button.append(avatar, detail);
     if (Number(conversation.unread_count) > 0) {
       const badge = document.createElement('span');
       badge.className = 'conversation-unread';
       badge.textContent = String(Math.trunc(Number(conversation.unread_count)));
-      button.append(badge);
+      previewRow.append(badge);
     }
     button.addEventListener('click', () => void openConversation(conversation));
     list.append(button);
@@ -87,6 +100,16 @@ function renderConversations() {
 function formatMessageTime(value) {
   const date = value instanceof Date ? value : new Date(value || Date.now());
   return Number.isNaN(date.getTime()) ? '' : date.toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' });
+}
+
+function formatConversationTime(value) {
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return '';
+  const now = new Date();
+  if (date.toDateString() === now.toDateString()) {
+    return date.toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' });
+  }
+  return date.toLocaleDateString('ru-RU', { day: '2-digit', month: '2-digit' });
 }
 
 function renderMessage(message) {
@@ -139,10 +162,20 @@ function renderMessage(message) {
   meta.append(time);
   if (message.from === currentUid) {
     const peer = selectedTopic.p2pPeerDesc?.();
-    const check = document.createElement('span');
+    const check = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+    check.setAttribute('viewBox', '0 0 12 12');
+    check.setAttribute('aria-hidden', 'true');
+    check.classList.add('message-check-icon');
     const read = Number(peer?.read || 0) >= Number(message.seq || Infinity);
     check.classList.toggle('message-read', read);
-    check.textContent = read ? '✓✓' : '✓';
+    const firstTick = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+    firstTick.setAttribute('d', 'M1.5 6.2 4.1 8.7 9 3.4');
+    check.append(firstTick);
+    if (read) {
+      const secondTick = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+      secondTick.setAttribute('d', 'm5.2 7.9 4.8-4.5');
+      check.append(secondTick);
+    }
     check.setAttribute('aria-label', read ? 'Прочитано' : 'Отправлено');
     meta.append(check);
   }
@@ -156,7 +189,9 @@ async function openConversation(conversation) {
   const feed = $('#message-feed');
   const heading = $('#conversation-heading');
   const name = $('.conversation-heading__name', heading);
+  const avatar = $('#conversation-avatar');
   if (name) name.textContent = conversation.title || 'Пользователь';
+  if (avatar) avatar.textContent = (conversation.title || 'П').slice(0, 1).toLocaleUpperCase('ru-RU');
   if (heading) heading.hidden = false;
   empty(feed, 'Загружаем переписку…');
   try {
@@ -173,7 +208,9 @@ async function openConversation(conversation) {
       onMetaDesc: () => renderConversations(),
     });
     selectedTopic = result.topic;
-    if (name) name.textContent = result.title || conversation.title || result.peer?.public?.fn || 'Пользователь';
+    const conversationTitle = result.title || conversation.title || result.peer?.public?.fn || 'Пользователь';
+    if (name) name.textContent = conversationTitle;
+    if (avatar) avatar.textContent = conversationTitle.slice(0, 1).toLocaleUpperCase('ru-RU');
     feed.replaceChildren();
     result.messages.forEach(renderMessage);
     if (!result.messages.length) empty(feed, 'Напишите первое сообщение.');
@@ -224,7 +261,6 @@ async function start() {
     return;
   }
   try {
-    await me();
     await getTinode();
     await refreshConversations();
     window.addEventListener('tinode:contacts-updated', () => void refreshConversations());
@@ -249,7 +285,11 @@ async function start() {
   const attachButton = $('#message-attach');
   attachButton?.addEventListener('click', () => fileInput?.click());
   fileInput?.addEventListener('change', () => {
-    if (attachButton) attachButton.textContent = fileInput.files?.[0]?.name || 'Прикрепить';
+    if (attachButton) {
+      const filename = fileInput.files?.[0]?.name;
+      attachButton.setAttribute('aria-label', filename ? `Прикрепить файл: ${filename}` : 'Прикрепить файл');
+      attachButton.title = filename || '';
+    }
   });
 
   $('#message-form')?.addEventListener('submit', async (event) => {
@@ -265,7 +305,10 @@ async function start() {
       await sendMessage(selectedTopic, text, file);
       input.value = '';
       if (fileInput) fileInput.value = '';
-      if (attachButton) attachButton.textContent = 'Прикрепить';
+      if (attachButton) {
+        attachButton.setAttribute('aria-label', 'Прикрепить файл');
+        attachButton.removeAttribute('title');
+      }
     } catch (error) {
       show(error.message || 'Не удалось отправить сообщение', 'error');
     } finally {

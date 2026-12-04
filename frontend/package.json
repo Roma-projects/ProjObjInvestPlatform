@@ -2,14 +2,11 @@
   "name": "real-estate-aggregator-frontend",
   "private": true,
   "version": "0.1.0",
-  "description": "Static MieroVenture frontend; Tinode's browser SDK is vendored for the messaging page",
+  "description": "Static MieroVenture frontend served by Nginx",
   "scripts": {
-    "dev": "echo \"Configure Vite/Webpack and run the chosen framework\"",
-    "build": "echo \"Not configured yet\"",
-    "preview": "echo \"Not configured yet\""
-  },
-  "dependencies": {
-    "tinode-sdk": "0.25.5"
+    "dev": "node scripts/serve.mjs",
+    "build": "node scripts/build.mjs",
+    "preview": "node scripts/serve.mjs dist"
   },
   "devDependencies": {}
 }

@@ -344,9 +344,11 @@
 }
 
 .listing__desc-text {
+  min-width: 0;
   color: var(--color-text-muted);
   font-size: 11px;
   line-height: 1.5;
+  overflow-wrap: anywhere;
 }
 
 .listing__aside {

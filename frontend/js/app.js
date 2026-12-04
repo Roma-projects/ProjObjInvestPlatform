@@ -70,6 +70,28 @@ let notificationSocket = null;
 let notificationConnectInProgress = false;
 let notificationReconnectTimer = null;
 let activeNotificationBell = null;
+let activeMessageTopic = null;
+
+async function refreshMessageBadges() {
+  const badges = $$('[data-unread-messages]');
+  if (!badges.length || !getAccessToken()) return;
+
+  try {
+    const response = await getConversations();
+    const unread = (response.items || []).reduce((total, conversation) => {
+      const count = Number(conversation.unread_count);
+      return total + (Number.isFinite(count) ? Math.max(0, Math.trunc(count)) : 0);
+    }, 0);
+
+    badges.forEach((badge) => {
+      badge.hidden = unread === 0;
+      badge.textContent = unread > 99 ? '99+' : String(unread);
+      badge.setAttribute('aria-label', `${unread} непрочитанных сообщений`);
+    });
+  } catch {
+    badges.forEach((badge) => { badge.hidden = true; });
+  }
+}
 
 function notify(message, kind = 'info') {
   let toast = $('.miero-toast');
@@ -301,6 +323,7 @@ function receiveNotification(item) {
   updateNotificationBadges();
   renderNotificationPanel();
   document.dispatchEvent(new CustomEvent('miero:notification', { detail: merged }));
+  if (item.type === 'message.new') void refreshMessageBadges();
   if (notificationCenter && !notificationCenter.hidden) void markNotificationItemsRead([merged]);
 }
 
@@ -2338,16 +2361,11 @@ async function loadListingDetail() {
       contact.addEventListener('click', async (event) => {
         event.preventDefault();
         if (!getAccessToken()) {
-          sessionStorage.setItem('mieroventure.redirect', location.href);
+          sessionStorage.setItem('mieroventure.redirect', `messages.html#${encodeURIComponent(item.seller_id)}`);
           location.href = 'login.html';
           return;
         }
-        try {
-          const peer = await getTinodePeerForUser(item.seller_id);
-          location.href = `messages.html#${encodeURIComponent(peer.uid)}`;
-        } catch (error) {
-          notify(error.message, 'error');
-        }
+        location.href = `messages.html#${encodeURIComponent(item.seller_id)}`;
       });
     } else if (contact) {
       contact.hidden = true;
@@ -3287,10 +3305,12 @@ async function loadMessages() {
     if (selectedConversation) {
       const selected = conversations.find((item) => item.id === selectedConversation.id) || selectedConversation;
       await showConversation(selected, list, feed, form, heading);
+      renderConversations();
     } else if (conversations.length) {
       selectedConversation = conversations.find((item) => String(item.id) === listingIdFromHash()) || conversations[0];
       if (!listingIdFromHash()) location.hash = encodeURIComponent(selectedConversation.id);
       await showConversation(selectedConversation, list, feed, form, heading);
+      renderConversations();
     } else {
       renderEmpty(feed, 'Диалогов пока нет. Откройте объявление и нажмите «Написать».');
     }
@@ -3463,7 +3483,10 @@ async function showConversation(conversation, list, feed, form, heading) {
     feed.replaceChildren();
     messages.forEach((message) => renderTinodeMessage(message, topic, feed));
     feed.scrollTop = feed.scrollHeight;
+    activeMessageTopic = topic;
     await markMessagesRead(topic);
+    conversation.unread_count = 0;
+    void refreshMessageBadges();
   } catch (error) {
     feed.replaceChildren(emptyState(`Не удалось загрузить историю: ${error.message}`));
   }
@@ -3481,13 +3504,16 @@ function bindMessages() {
     const button = $('button[type="submit"]', form);
     if (button) button.disabled = true;
     try {
-      const topic = await getConversation(form.dataset.participantId);
-      await sendMessage(topic.topic, text || '', file);
+      if (!activeMessageTopic || !form.dataset.participantId) {
+        throw new Error('Сначала выберите диалог.');
+      }
+      await sendMessage(activeMessageTopic, text || '', file);
+      await markMessagesRead(activeMessageTopic);
       input.value = '';
       if (fileInput) fileInput.value = '';
       const attach = $('#message-attach');
       if (attach) attach.textContent = 'Прикрепить';
-      await loadMessages();
+      void refreshMessageBadges();
     } catch (error) {
       notify(error.message, 'error');
     } finally {
@@ -3846,6 +3872,7 @@ async function start() {
   if (activeUser) {
     loadedUser = activeUser;
     void provisionTinodeAccount().catch((error) => console.warn('Tinode provisioning will retry on a later visit:', error.message));
+    void refreshMessageBadges();
   }
   registerAuthForms();
   await applyModeratorCatalogNavigation();

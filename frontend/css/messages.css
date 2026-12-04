@@ -17,7 +17,7 @@
 .conversation-details { min-width: 0; }
 .conversation-title, .conversation-preview { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .conversation-preview { margin-top: .25rem; color: #756c66; font-size: .8rem; }
-.conversation-unread { min-width: 1.4rem; padding: .2rem .4rem; border-radius: 99px; background: #680a18; color: #fff; text-align: center; font-size: .75rem; }
+.conversation-unread { min-width: 1.4rem; padding: .2rem .4rem; border-radius: 99px; background: #680a18; color: #fff; text-align: center; font-size: .75rem; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .messages-main { display: flex; min-height: 32rem; flex-direction: column; }
 .conversation-heading { display: flex; align-items: center; gap: .75rem; padding: 1rem 1.25rem; border-bottom: 1px solid #e5ddd2; }
 .conversation-heading h2 { margin: 0; font-size: 1.05rem; }
@@ -32,9 +32,10 @@
 .message-meta { display: flex; align-items: center; justify-content: flex-end; gap: .25rem; font-size: .7rem; }
 .message-read { color: #a9d9cb; }
 .message-form { display: flex; align-items: flex-end; gap: .75rem; padding: 1rem; border-top: 1px solid #e5ddd2; }
-.message-compose { display: flex; flex: 1; gap: .5rem; align-items: flex-end; }
-.message-form textarea { flex: 1; resize: vertical; padding: .75rem; border: 1px solid #d7cec2; border-radius: .65rem; font: inherit; }
+.message-compose { display: flex; flex: 1; min-width: 0; gap: .5rem; align-items: flex-end; }
+.message-form textarea { flex: 1; width: 100%; min-width: 0; resize: vertical; padding: .75rem; border: 1px solid #d7cec2; border-radius: .65rem; font: inherit; }
 .message-form button { padding: .75rem 1rem; border: 0; border-radius: .65rem; background: #680a18; color: #fff; font: inherit; font-weight: 600; cursor: pointer; }
 .message-form button:disabled { opacity: .55; cursor: wait; }
+.message-form button[type="submit"] { flex: 0 0 auto; }
 .chat-empty { padding: 1rem; color: #756c66; text-align: center; }
-@media (max-width: 700px) { .messages-header { align-items: flex-start; flex-direction: column; } .messages-shell { grid-template-columns: 1fr; } .messages-sidebar { border-right: 0; border-bottom: 1px solid #e5ddd2; } .message-feed { min-height: 22rem; } }
+@media (max-width: 700px) { .messages-header { align-items: flex-start; flex-direction: column; } .messages-shell { grid-template-columns: 1fr; } .messages-sidebar { border-right: 0; border-bottom: 1px solid #e5ddd2; } .message-feed { min-height: 22rem; } .message-form { gap: .5rem; padding: .75rem; } .message-compose { flex-direction: column; align-items: stretch; } .message-compose #message-attach { align-self: flex-start; } }

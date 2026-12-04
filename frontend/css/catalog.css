@@ -106,15 +106,20 @@ button {
   right: 12px;
   top: 50%;
   display: grid;
-  place-items: center;
-  width: 14px;
+  min-width: 14px;
+  width: auto;
   height: 14px;
+  padding: 0 4px;
+  place-items: center;
   margin-top: -3px;
   border-radius: 50%;
   background: var(--color-background);
   color: var(--color-primary);
+  font-variant-numeric: tabular-nums;
   font-size: 9px;
   font-weight: 700;
+  line-height: 1;
+  white-space: nowrap;
 }
 
 /* ---------- Основная колонка ---------- */

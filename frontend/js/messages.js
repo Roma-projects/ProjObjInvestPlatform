@@ -45,7 +45,10 @@ function renderConversations() {
   const list = $('#conversation-list');
   if (!list) return;
   list.replaceChildren();
-  const unreadTotal = conversations.reduce((sum, item) => sum + Number(item.unread_count || 0), 0);
+  const unreadTotal = conversations.reduce((sum, item) => {
+    const count = Number(item.unread_count);
+    return sum + (Number.isFinite(count) ? Math.max(0, Math.trunc(count)) : 0);
+  }, 0);
   $('#chat-count-all').textContent = String(conversations.length);
   $('#chat-count-unread').textContent = String(unreadTotal);
   const visible = conversations.filter((item) => activeFilter === 'all' || Number(item.unread_count || 0) > 0);
@@ -70,10 +73,10 @@ function renderConversations() {
     preview.textContent = conversation.last_message?.text || 'Новый диалог';
     detail.append(name, preview);
     button.append(avatar, detail);
-    if (conversation.unread_count) {
+    if (Number(conversation.unread_count) > 0) {
       const badge = document.createElement('span');
       badge.className = 'conversation-unread';
-      badge.textContent = String(conversation.unread_count);
+      badge.textContent = String(Math.trunc(Number(conversation.unread_count)));
       button.append(badge);
     }
     button.addEventListener('click', () => void openConversation(conversation));
@@ -176,6 +179,7 @@ async function openConversation(conversation) {
     if (!result.messages.length) empty(feed, 'Напишите первое сообщение.');
     feed.scrollTop = feed.scrollHeight;
     await markMessagesRead(result.topic);
+    conversation.unread_count = 0;
     renderConversations();
   } catch (error) {
     empty(feed, `Не удалось загрузить переписку: ${error.message}`);
@@ -185,20 +189,31 @@ async function openConversation(conversation) {
 async function refreshConversations() {
   conversations = (await getConversations()).items || [];
   renderConversations();
-  if (!selectedConversation && conversations.length) {
-    const selected = conversations.find((item) => item.id === decodeURIComponent(location.hash.slice(1))) || conversations[0];
-    await openConversation(selected);
-  } else if (!selectedConversation && /^[0-9a-f-]{36}$/i.test(decodeURIComponent(location.hash.slice(1)))) {
-    const userId = decodeURIComponent(location.hash.slice(1));
-    const peer = await getTinodePeerForUser(userId);
-    const selected = { id: userId, participant_id: userId, tinode_uid: peer.uid, title: peer.title };
+  const requestedUid = decodeURIComponent(location.hash.slice(1));
+  const requestedConversation = conversations.find((item) =>
+    item.id === requestedUid || item.participant_id === requestedUid || item.tinode_uid === requestedUid,
+  );
+  if (/^[0-9a-f-]{36}$/i.test(requestedUid) && selectedConversation?.id !== requestedUid) {
+    if (requestedConversation) {
+      await openConversation(requestedConversation);
+      return;
+    }
+    const peer = await getTinodePeerForUser(requestedUid);
+    const selected = { id: requestedUid, participant_id: requestedUid, tinode_uid: peer.uid, title: peer.title };
     selectedConversation = selected;
     await openConversation(selected);
-  } else if (!selectedConversation && decodeURIComponent(location.hash.slice(1)).startsWith('usr')) {
-    const peerUid = decodeURIComponent(location.hash.slice(1));
-    const selected = { id: peerUid, participant_id: peerUid, tinode_uid: peerUid, title: 'Пользователь' };
+  } else if (requestedUid.startsWith('usr') && selectedConversation?.id !== requestedUid) {
+    if (requestedConversation) {
+      await openConversation(requestedConversation);
+      return;
+    }
+    const selected = { id: requestedUid, participant_id: requestedUid, tinode_uid: requestedUid, title: 'Пользователь' };
     selectedConversation = selected;
     await openConversation(selected);
+  } else if (requestedConversation && selectedConversation?.id !== requestedConversation.id) {
+    await openConversation(requestedConversation);
+  } else if (!selectedConversation && conversations.length) {
+    await openConversation(conversations[0]);
   }
 }
 

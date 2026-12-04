@@ -10,53 +10,123 @@
 - Оценка аренды и инвестиционный скоринг (ML + эвристики)
 - JWT auth (access 15 мин / refresh 7 дней), личные кабинеты
 
-## Архитектура
+## Архитектура и потоки данных
 
-| Сервис | Внутренний порт | Хранилище |
-|--------|------------------|-----------|
-| API Gateway | 8000 | Redis, RabbitMQ |
-| Auth | 8000 | PostgreSQL, Redis |
-| Listing | 8000 | PostgreSQL, файловые volumes |
-| Moderation | 8000 | PostgreSQL |
-| Search + Catalog | 8000 | MongoDB, Redis |
-| Analytic Scripts | 8000 | MongoDB |
-| Analytic AI | 8000 | PostgreSQL, Redis |
-| Parsers | 8000 | MongoDB, `parsers_storage` |
-| Messaging | 8000 | MongoDB, Redis |
-| Notification | 8000 | MongoDB |
+Это Docker Compose-приложение из браузерного frontend, reverse proxy, API Gateway, предметных сервисов, event broker и отдельных хранилищ. Большинство контейнеров слушают порт `8000` **только внутри** сети Compose. Порты backend-сервисов, PostgreSQL, Redis, RabbitMQ AMQP и Tinode не публикуются на хост.
 
-Инфраструктура: PostgreSQL 15, MongoDB 7, Redis 7 и RabbitMQ 3.12. Внешний трафик проходит через Nginx и API Gateway; сервисы не публикуют собственные порты.
+| Компонент | Роль и входной трафик | Состояние / зависимости |
+|---|---|---|
+| Frontend | Многостраничный HTML/CSS/JS клиент; загружается Nginx | Статические файлы в образе |
+| Nginx (`8080`) | Единственная общая HTTP-точка входа; `/api/*` → Gateway, `/ws/notifications` → Notification, `/tinode/*` → Tinode по проверяемому внутреннему TLS; раздаёт публичные файлы read-only | Член сетей `edge` и `backend`; public uploads и аватары смонтированы read-only |
+| API Gateway (`8000`) | Проверяет RS256 access JWT, роли/блокировки, rate limits; проксирует в Auth, Listing, Search, Moderation, Notification, Messaging; публикует `message.send` | Redis ACL user `gateway`; RabbitMQ; публичный JWT-ключ и отдельные downstream service tokens |
+| Auth (`8000`) | Регистрация, вход, сессии, профиль, подтверждение email и аватары; подписывает JWT | `auth_db` / роль `auth_app`; Redis ACL `auth`; RabbitMQ; только здесь JWT private key |
+| Listing (`8000`) | Черновики/объявления, загрузки, outbox и внутренние document endpoint для Moderation | `listing_db` / `listing_app`; RabbitMQ; `public_uploads`, `private_uploads` |
+| Moderation (`8000`) | Очередь проверок, решения и blacklist; получает закрытый документ внутренним вызовом Listing | `moderation_db` / `moderation_app`; RabbitMQ; только внутренний снимок объявления и ссылки на закрытые документы |
+| Search + Catalog (`8000`) | Публичный каталог, фильтры, карта и подсказки; принимает только одобренную проекцию | MongoDB `search_catalog` / `search_app`; Redis ACL `search`; RabbitMQ; `public_uploads` read-only |
+| Analytic Scripts (`8000`) | Независимый расчёт финансовых показателей и проверок согласованности | MongoDB `analytic_scripts_db` / `analytic_scripts_app`; RabbitMQ |
+| Analytic AI (`8000`) | Автоматический анализ риска, документов и фото; интеграция с AI-провайдером настраивается отдельно | `analytic_ai_db` / `analytic_ai_app`; Redis ACL `analytic_ai`; RabbitMQ; `public_uploads` read-only |
+| Parsers (`8000`) | Фоновая обработка запросов проверки реестров | MongoDB `parsers_db` / `parsers_app`; RabbitMQ; `parsers_storage` |
+| Messaging (`8000`) | Принимает сообщения из `messaging.in`, координирует работу клиента с Tinode | `messaging_db` / `messaging_app` в PostgreSQL; внутренние Auth/Gateway endpoints; отдельные Tinode credentials |
+| Tinode (`6060`, HTTPS внутри) | Хранит и обслуживает диалоги, сообщения и медиа; Nginx проверяет внутренний сертификат | `tinode_db` / `tinode_app` в PostgreSQL; `messaging_uploads`; внутренний TLS |
+| Notification (`8000`) | Хранит in-app уведомления; выдаёт авторизованный WebSocket через короткоживущий одноразовый ticket | MongoDB `notification_db` / `notification_app`; RabbitMQ; WebSocket наружу только через Nginx |
+| PostgreSQL 15 | Реляционные данные Auth, Listing, Moderation, Analytic AI, Messaging и Tinode | Отдельная БД и непривилегированная роль на сервис; TLS включён на сервере; именованный volume `postgres_data` |
+| MongoDB 7 | Документные данные Search, Analytic Scripts, Parsers и Notification | Включена auth; root используется только bootstrap/администрированием; отдельные app users с `readWrite` на собственную БД; `mongo_data` |
+| Redis 7 | Rate-limit, blacklist, кэш, временное состояние | ACL-пользователи с разными паролями и ограниченными key patterns; `redis_data` |
+| RabbitMQ 3.12 | Durable topic exchanges/queues, dead-letter queues и асинхронная связь | Логин/пароль из `.env`; AMQP доступен только в backend-сети; Management UI привязан к `127.0.0.1`; `rabbitmq_data` |
 
-Сервисы работают в изолированной сети Compose; внешний HTTP-трафик проходит через Nginx и API Gateway, межсервисные события идут через RabbitMQ. Analytic Scripts и Analytic AI обрабатывают объявление независимо друг от друга, Listing собирает их результаты и передаёт в Moderation только внутренний снимок на проверку. Moderation записывает решение в свой PostgreSQL и публикует событие; только после одобрения Listing отправляет публичные поля в Search. Для автоматического анализа AI настройте `POLZA_API_KEY` и `POLZA_MODEL`; при недоступности модели объявление остаётся на ручной проверке. Подробный запуск AI-сценариев из venv или Docker описан в [analytic-ai/README.md](analytic-ai/README.md).
+Compose определяет две пользовательские сети: `edge` (входной proxy) и `backend` (сервисы и инфраструктура). Само наличие bridge-сети не является per-service firewall: по умолчанию контейнеры backend могут устанавливать соединения друг с другом. MongoDB и RabbitMQ Management доступны только через loopback хоста (`127.0.0.1`), но это всё же host ports. Для Kubernetes production требования к TLS, сетевым политикам, Secret-хранилищу, шифрованию persistent volumes и pod security приведены в [`SECURITY_DEPLOYMENT.md`](SECURITY_DEPLOYMENT.md).
+
+### Основной сценарий объявления
+
+1. Браузер обращается к Nginx. Nginx отдаёт frontend и проксирует API в Gateway; Gateway проверяет токен, отбрасывает переданные клиентом identity headers и добавляет отдельный внутренний service token для целевого сервиса.
+2. Listing сохраняет объявление и исходящие события в PostgreSQL outbox. `listing.creation.started` в exchange `listings` запускает Analytic Scripts и Analytic AI параллельно. Listing также может отправить `parsers.request.registry` в exchange `parsers` для проверки реестра.
+3. Результаты аналитики (`listing.scripts.analysis.completed`, `listing.ai.analysis.completed`) возвращаются Listing через RabbitMQ. После сбора результатов Listing публикует ограниченный снимок и ссылки на документы по `listing.moderation.requested`.
+4. Moderation сохраняет кейс и решение в собственной PostgreSQL БД, публикует результат через outbox. Личные документы остаются в закрытом `private_uploads`: Listing отдаёт их только внутреннему авторизованному запросу Moderation; Gateway и Nginx не проксируют document endpoint.
+5. После одобрения Listing публикует `listing.creation.completed` с публичной allow-list проекцией. Search индексирует только эту проекцию в MongoDB. Отклонённая/ожидающая проверку запись в публичный каталог не попадает.
+6. События blacklist/unblock обновляют состояние в Auth, Gateway, Search и Notification; уведомления об объявлениях, Auth-событиях и сообщениях обрабатывает Notification. Сообщение, отправленное клиентом, попадает из Gateway в очередь `messaging.in`, обрабатывается Messaging/Tinode, а `message.new` используется для in-app уведомлений.
+
+Для AI-проверок настройте `POLZA_API_KEY` и `POLZA_MODEL` только в `analytic-ai/.env`. При недоступности модели объявление не должно автоматически публиковаться и остаётся на проверке. Инструкции сценариев из venv/Docker находятся в [analytic-ai/README.md](analytic-ai/README.md).
 
 ```mermaid
 flowchart LR
-  FE[Frontend] --> N[Nginx]
-  N --> G[API Gateway]
-  G --> A[Auth]
-  G --> L[Listing]
-  G --> MOD[Moderation]
-  G --> S[Search + Catalog]
-  G -->|message.send / 202| MQ[(RabbitMQ)]
-  MQ --> M[Messaging]
-  L --> MQ
-  MQ --> AS[Analytic Scripts]
-  MQ --> AI[Analytic AI]
-  L --> MQ --> P[Parsers]
-  P --> MQ --> AI
-  MQ --> MOD
-  MOD --> MQ --> L
-  L --> MQ --> S
-  MOD --> MQ --> A
-  MOD --> MQ --> S
-  MQ --> NO[Notification]
-  L --> PG[(PostgreSQL)]
-  A --> PG
-  S --> MO[(MongoDB)]
-  L --> PUB[(public_uploads)]
-  L --> PRIV[(private_uploads)]
-  N -. read-only .-> PUB
+  subgraph edge["Внешняя граница"]
+    Browser["Браузер"] -->|"HTTP / HTTPS через внешний TLS terminator"| Nginx["Nginx :8080"]
+    Nginx -->|"статические файлы"| Frontend["Frontend"]
+    Nginx -->|"/api/*"| Gateway["API Gateway :8000"]
+    Nginx -->|"/ws/notifications"| Notification["Notification :8000"]
+    Nginx -->|"/tinode/* HTTPS, verify"| Tinode["Tinode :6060"]
+    Nginx -.->|"read-only"| PublicFiles[("public_uploads")]
+    Nginx -.->|"read-only"| Avatars[("auth_avatars")]
+  end
+
+  subgraph app["Backend services — Compose backend network"]
+    Gateway -->|"service token"| Auth["Auth"]
+    Gateway -->|"service token"| Listing["Listing"]
+    Gateway -->|"service token"| Moderation["Moderation"]
+    Gateway -->|"service token"| Search["Search + Catalog"]
+    Gateway -->|"service token"| Messaging["Messaging"]
+    Gateway -->|"service token"| Notification
+    Gateway -->|"message.send"| MQ[("RabbitMQ")]
+    MQ -->|"messaging.in"| Messaging
+    Messaging -->|"API / client integration"| Tinode
+
+    Listing -->|"listing.creation.started"| MQ
+    MQ -->|"parallel analysis"| Scripts["Analytic Scripts"]
+    MQ -->|"parallel analysis"| AI["Analytic AI"]
+    Listing -->|"parsers.request.registry"| MQ
+    MQ -->|"parsers.tasks"| Parsers["Parsers"]
+    Parsers -->|"registry result / reply queue"| MQ
+    Scripts -->|"listing.scripts.analysis.completed"| MQ
+    AI -->|"listing.ai.analysis.completed"| MQ
+    MQ -->|"analysis results"| Listing
+    Listing -->|"listing.moderation.requested"| MQ
+    MQ -->|"moderation.inbox"| Moderation
+    Moderation -->|"approval / rejection"| MQ
+    MQ -->|"decision"| Listing
+    Listing -->|"approved public projection: listing.creation.completed"| MQ
+    MQ -->|"approved listing only"| Search
+    Moderation -->|"blacklist events"| MQ
+    MQ -->|"block state"| Auth
+    MQ -->|"block state"| Gateway
+    MQ -->|"remove public cards"| Search
+    MQ -->|"notification.events"| Notification
+    MQ -->|"message.new / auth.security_event"| Notification
+  end
+
+  subgraph stores["Isolated data stores / named volumes"]
+    PG[("PostgreSQL 15")]
+    Mongo[("MongoDB 7, auth enabled")]
+    Redis[("Redis 7 ACL")]
+    ListingFiles[("private_uploads")]
+    ParserFiles[("parsers_storage")]
+    TinodeFiles[("messaging_uploads")]
+    MQFiles[("rabbitmq_data")]
+    TLS[("postgres_tls / tinode_tls")]
+  end
+  Auth -->|"auth_db / auth_app"| PG
+  Listing -->|"listing_db / listing_app"| PG
+  Moderation -->|"moderation_db / moderation_app"| PG
+  AI -->|"analytic_ai_db / analytic_ai_app"| PG
+  Messaging -->|"messaging_db / messaging_app"| PG
+  Tinode -->|"tinode_db / tinode_app"| PG
+  Search -->|"search_catalog / search_app"| Mongo
+  Scripts -->|"analytic_scripts_db / analytic_scripts_app"| Mongo
+  Parsers -->|"parsers_db / parsers_app"| Mongo
+  Notification -->|"notification_db / notification_app"| Mongo
+  Gateway -->|"gateway ACL"| Redis
+  Auth -->|"auth ACL"| Redis
+  Search -->|"search ACL"| Redis
+  AI -->|"analytic_ai ACL"| Redis
+  Listing -->|"private docs"| ListingFiles
+  Listing -->|"public images"| PublicFiles
+  Tinode --> TinodeFiles
+  Parsers --> ParserFiles
+  MQ --> MQFiles
+  PG -. "server TLS" .-> TLS
+  Tinode -. "verified internal TLS" .-> TLS
 ```
+
+Схема описывает основные рабочие потоки; сервисы также имеют health endpoints и собственные очереди повторной обработки/dead-letter. Подробности RabbitMQ exchanges и гарантий outbox см. в разделе [RabbitMQ topology](#rabbitmq-topology).
 
 ## Быстрый старт (Docker Compose)
 
@@ -99,7 +169,13 @@ docker compose up --build -d
 docker compose ps
 ```
 
-Откройте `http://localhost:8080`. API доступен через `/api/`; например, Auth — `/api/auth/register`, каталог — `/api/catalog`. RabbitMQ Management UI доступен на `http://localhost:15672`.
+Откройте `http://localhost:8080`. API доступен через `/api/`; например, Auth — `/api/auth/register`, каталог — `/api/catalog`. RabbitMQ Management UI доступен на `http://localhost:15672` только с Docker-хоста (Compose привязывает порт к `127.0.0.1`). MongoDB также публикует loopback-порт для локальной разработки; PostgreSQL, Redis, AMQP и backend API портов на хост не публикуют.
+
+### Полный сброс данных и пересоздание защищённого окружения
+
+Для чистого развёртывания после обновления security-конфигурации используйте процедуру из раздела [Fresh local deployment / destructive reset](SECURITY_DEPLOYMENT.md#fresh-local-deployment--destructive-reset). Она удалит **все** данные и файлы в именованных volumes этого Compose-проекта, включая пользователей, объявления, переписки, каталоги, очереди и загруженные документы; затем пересоберёт локальные образы без кэша и создаст БД/пользователей заново. Не запускайте `docker volume prune` или глобальную очистку Docker — она может удалить volumes других проектов.
+
+Обычный перезапуск без потери данных: `docker compose down` (без `--volumes`), затем `docker compose up --build -d`.
 
 Перед Kubernetes production-развёртыванием прочитайте [`SECURITY_DEPLOYMENT.md`](SECURITY_DEPLOYMENT.md): внешний TLS terminator сам по себе не шифрует соединения до Pod и между сервисами, MongoDB на старом volume нужно перевести на authentication до включения `--auth`.
 

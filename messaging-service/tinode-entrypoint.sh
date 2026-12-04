@@ -2,7 +2,9 @@
 set -eu
 
 template=/opt/tinode/tinode.config.template
-config=/opt/tinode/custom.config
+# Tinode runs with a read-only root filesystem; the Compose hardening anchor
+# provides a writable, noexec /tmp for this generated runtime configuration.
+config=/tmp/tinode.custom.config
 escape_sed() { printf '%s' "$1" | sed 's/[&|]/\\&/g'; }
 
 sed \

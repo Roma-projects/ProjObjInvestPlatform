@@ -22,9 +22,12 @@ SELECT format('ALTER ROLE %I WITH LOGIN PASSWORD %L', 'analytic_ai_app', :'analy
 SELECT format('CREATE ROLE %I LOGIN PASSWORD %L', 'messaging_app', :'messaging_password')
 WHERE NOT EXISTS (SELECT FROM pg_roles WHERE rolname = 'messaging_app') \gexec
 SELECT format('ALTER ROLE %I WITH LOGIN PASSWORD %L', 'messaging_app', :'messaging_password') \gexec
-SELECT format('CREATE ROLE %I LOGIN PASSWORD %L', 'tinode_app', :'tinode_password')
+-- Tinode's init-db utility creates its own database before creating its schema.
+-- CREATEDB is required for that first-run operation; Tinode still connects only
+-- to its configured database at runtime and does not receive the postgres role.
+SELECT format('CREATE ROLE %I LOGIN CREATEDB PASSWORD %L', 'tinode_app', :'tinode_password')
 WHERE NOT EXISTS (SELECT FROM pg_roles WHERE rolname = 'tinode_app') \gexec
-SELECT format('ALTER ROLE %I WITH LOGIN PASSWORD %L', 'tinode_app', :'tinode_password') \gexec
+SELECT format('ALTER ROLE %I WITH LOGIN CREATEDB PASSWORD %L', 'tinode_app', :'tinode_password') \gexec
 
 SELECT 'CREATE DATABASE auth_db OWNER auth_app'
 WHERE NOT EXISTS (SELECT FROM pg_database WHERE datname = 'auth_db') \gexec
@@ -42,9 +45,15 @@ SELECT 'ALTER DATABASE analytic_ai_db OWNER TO analytic_ai_app' \gexec
 SELECT 'CREATE DATABASE messaging_db OWNER messaging_app'
 WHERE NOT EXISTS (SELECT FROM pg_database WHERE datname = 'messaging_db') \gexec
 SELECT 'ALTER DATABASE messaging_db OWNER TO messaging_app' \gexec
-SELECT 'CREATE DATABASE tinode_db OWNER tinode_app'
-WHERE NOT EXISTS (SELECT FROM pg_database WHERE datname = 'tinode_db') \gexec
-SELECT 'ALTER DATABASE tinode_db OWNER TO tinode_app' \gexec
+
+-- Tinode's upstream init-db falls back to connecting to a database matching
+-- its username when tinode_db does not exist, then creates tinode_db itself.
+-- This empty bootstrap database lets that fallback connection succeed.
+SELECT 'CREATE DATABASE tinode_app OWNER tinode_app'
+WHERE NOT EXISTS (SELECT FROM pg_database WHERE datname = 'tinode_app') \gexec
+SELECT 'ALTER DATABASE tinode_app OWNER TO tinode_app' \gexec
+REVOKE ALL ON DATABASE tinode_app FROM PUBLIC;
+GRANT CONNECT, TEMPORARY ON DATABASE tinode_app TO tinode_app;
 REVOKE ALL ON DATABASE auth_db FROM PUBLIC;
 GRANT CONNECT, TEMPORARY ON DATABASE auth_db TO auth_app;
 REVOKE ALL ON DATABASE listing_db FROM PUBLIC;
@@ -55,8 +64,6 @@ REVOKE ALL ON DATABASE analytic_ai_db FROM PUBLIC;
 GRANT CONNECT, TEMPORARY ON DATABASE analytic_ai_db TO analytic_ai_app;
 REVOKE ALL ON DATABASE messaging_db FROM PUBLIC;
 GRANT CONNECT, TEMPORARY ON DATABASE messaging_db TO messaging_app;
-REVOKE ALL ON DATABASE tinode_db FROM PUBLIC;
-GRANT CONNECT, TEMPORARY ON DATABASE tinode_db TO tinode_app;
 
 \connect auth_db
 SELECT format(
@@ -125,7 +132,3 @@ GRANT ALL ON SCHEMA public TO analytic_ai_app;
 \connect messaging_db
 ALTER SCHEMA public OWNER TO messaging_app;
 GRANT ALL ON SCHEMA public TO messaging_app;
-
-\connect tinode_db
-ALTER SCHEMA public OWNER TO tinode_app;
-GRANT ALL ON SCHEMA public TO tinode_app;

@@ -337,6 +337,12 @@ services:
     build:
       context: .
       dockerfile: messaging-service/tinode.Dockerfile
+    # The upstream entrypoint writes init-db-stdout.txt and generated static
+    # config under /opt/tinode; the image owns these runtime paths as UID 1000.
+    security_opt: ["no-new-privileges:true"]
+    cap_drop: [ALL]
+    tmpfs: ["/tmp:rw,noexec,nosuid,size=64m"]
+    user: "1000:1000"
     environment:
       STORE_USE_ADAPTER: postgres
       POSTGRES_DSN: postgresql://tinode_app:${TINODE_DB_PASSWORD:?Set TINODE_DB_PASSWORD in the root .env file}@postgres:5432/tinode_db?sslmode=require&connect_timeout=10

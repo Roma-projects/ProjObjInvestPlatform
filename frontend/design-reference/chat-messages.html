@@ -1,0 +1,400 @@
+<!DOCTYPE html>
+<html lang="ru">
+
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Сообщения — MieroVenture</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600;700&display=swap"
+    rel="stylesheet">
+
+  <link rel="stylesheet" href="../css/variables.css">
+  <link rel="stylesheet" href="../css/reset.css">
+  <link rel="stylesheet" href="../css/base.css">
+  <link rel="stylesheet" href="../css/components.css">
+  <link rel="stylesheet" href="../css/catalog.css">
+  <link rel="stylesheet" href="../css/messages.css">
+</head>
+
+<body>
+  <!-- Спрайт галочек: цвет задаётся через color в CSS -->
+  <svg width="0" height="0" style="position:absolute" aria-hidden="true" focusable="false">
+    <symbol id="tick-double" viewBox="0 0 12 12" fill="none">
+      <path
+        d="M7.74665 3.46751C7.90265 3.60372 7.9187 3.84061 7.7825 3.99663L3.85393 8.49665C3.78272 8.5782 3.67972 8.625 3.57144 8.625C3.46315 8.625 3.36016 8.5782 3.28894 8.49665L1.71751 6.69665C1.58131 6.5406 1.59737 6.3037 1.75339 6.1675C1.9094 6.0313 2.1463 6.04735 2.2825 6.2034L3.57144 7.6798L7.2175 3.50339C7.3537 3.34737 7.5906 3.33131 7.74665 3.46751Z"
+        fill-rule="evenodd" clip-rule="evenodd" fill="currentColor" />
+      <path
+        d="M10.2587 3.5097C10.4086 3.65254 10.4144 3.8899 10.2716 4.03988L5.98571 8.53987C5.90996 8.61942 5.80316 8.66172 5.69351 8.65567C5.58386 8.64962 5.48236 8.59582 5.41581 8.50842L5.20166 8.22717C5.07621 8.06242 5.10806 7.82712 5.27281 7.70167C5.41436 7.59387 5.60796 7.60217 5.73926 7.71112L9.72846 3.52263C9.87131 3.37266 10.1087 3.36687 10.2587 3.5097Z"
+        fill-rule="evenodd" clip-rule="evenodd" fill="currentColor" />
+    </symbol>
+    <symbol id="tick-single" viewBox="0 0 12 12" fill="none">
+      <path
+        d="M9.23485 3.23483C9.3813 3.08839 9.61865 3.08839 9.7651 3.23483C9.91155 3.38128 9.91155 3.61866 9.7651 3.76511L4.76511 8.76512C4.61866 8.91157 4.38128 8.91157 4.23483 8.76512L2.23483 6.76512C2.08839 6.61867 2.08839 6.38127 2.23483 6.23482C2.38128 6.08837 2.61866 6.08837 2.76511 6.23482L4.49997 7.96972L9.23485 3.23483Z"
+        fill="currentColor" />
+    </symbol>
+  </svg>
+
+  <div class="layout">
+
+    <!-- Сайдбар -->
+    <aside class="sidebar">
+      <a class="sidebar__logo" href="index.html" aria-label="MieroVenture">
+        <span class="icon icon--26" aria-hidden="true"><svg width="40" height="27" viewBox="0 0 40 27" fill="none"
+            xmlns="http://www.w3.org/2000/svg">
+            <path
+              d="M0 25.5375C2.9607 24.6112 4.19557 23.5049 4.22163 20.2476C4.24769 16.9902 4.35193 3.93485 4.32587 2.47557C4.29981 1.01629 2.79701 0.544396 1.04238 0H8.05237L16.209 14.6971L25.1213 0H31.3234C29.5296 0.432085 28.4308 0.859935 28.4569 2.68404C28.483 4.50814 28.4569 22.8013 28.4569 22.8013L24.3656 13.4202V2.76222L13.9679 19.7264L5.02947 3.59609C5.02947 3.59609 5.02947 17.2248 5.02947 20.2476C5.02947 23.2704 6.34787 24.5325 9.64199 25.5375H0Z"
+              fill="#F8F0E3" />
+            <path
+              d="M26.948 20.5804L17.5421 0.286896L14.4639 5.00815L24.8958 26.5537L27.6324 20.8613L27.2249 20.0462C27.0479 20.3885 26.948 20.5804 26.948 20.5804Z"
+              fill="#D9C6A5" />
+            <path
+              d="M28.4788 17.6L28.4258 19.2064L35.126 5.26897C36.7275 1.98428 37.8059 0.879731 40 0.0260315H32.7603C35.2817 0.706648 35.4623 1.93119 34.442 5.03421C33.7405 7.16758 30.4603 13.7158 28.4788 17.6Z"
+              fill="#D9C6A5" />
+          </svg>
+        </span>
+        <span class="sidebar__logo-text">MieroVenture</span>
+      </a>
+      <nav class="nav" aria-label="Основная навигация">
+        <a class="nav__link" href="catalog.html"><span class="icon icon--30" aria-hidden="true"><svg width="30"
+              height="30" viewBox="0 0 30 30" fill="none" xmlns="http://www.w3.org/2000/svg">
+              <path
+                d="M11.3831 9.6333C11.3831 8.52339 11.3812 7.78477 11.3074 7.23583C11.2372 6.71425 11.1172 6.50621 10.9839 6.3728C10.8505 6.23937 10.6417 6.1195 10.1196 6.04932C9.57068 5.97557 8.832 5.97364 7.72218 5.97364C6.61225 5.97364 5.87364 5.97551 5.32471 6.04932C4.80296 6.11951 4.59508 6.23941 4.46168 6.3728C4.32828 6.5062 4.20838 6.71408 4.13819 7.23583C4.06439 7.78477 4.0625 8.52339 4.0625 9.6333C4.0625 10.7431 4.06444 11.4818 4.13819 12.0308C4.20838 12.5527 4.32824 12.7616 4.46168 12.895C4.59508 13.0284 4.80311 13.1484 5.32471 13.2185C5.87364 13.2922 6.61225 13.2942 7.72218 13.2942C8.83198 13.2942 9.57068 13.2922 10.1196 13.2185C10.6417 13.1484 10.8505 13.0285 10.9839 12.895C11.1173 12.7616 11.2372 12.5527 11.3074 12.0308C11.3811 11.4818 11.3831 10.7431 11.3831 9.6333ZM13.258 9.6333C13.258 10.6904 13.2598 11.578 13.1653 12.281C13.0671 13.011 12.8495 13.6809 12.3096 14.2207C11.7697 14.7606 11.0998 14.9782 10.3699 15.0764C9.6669 15.1709 8.77929 15.1692 7.72218 15.1692C6.6654 15.1692 5.77852 15.1709 5.07569 15.0764C4.34579 14.9782 3.67584 14.7605 3.13599 14.2207C2.59611 13.6809 2.37841 13.011 2.28028 12.281C2.18578 11.578 2.1875 10.6904 2.1875 9.6333C2.1875 8.57651 2.18583 7.68965 2.28028 6.98682C2.37841 6.25686 2.59611 5.587 3.13599 5.04712C3.67586 4.50725 4.34573 4.28955 5.07569 4.19141C5.77852 4.09696 6.66539 4.09863 7.72218 4.09863C8.7793 4.09863 9.6669 4.0969 10.3699 4.19141C11.0998 4.28955 11.7697 4.50725 12.3096 5.04712C12.8494 5.58697 13.0671 6.25692 13.1653 6.98682C13.2598 7.68964 13.258 8.57654 13.258 9.6333Z"
+                fill="#F8F0E3" />
+              <path
+                d="M24.0264 22.2768C24.0264 21.1669 24.0246 20.4283 23.9507 19.8793C23.8806 19.3577 23.7606 19.1497 23.6273 19.0163C23.4938 18.8828 23.2851 18.7631 22.7631 18.6928C22.2141 18.6191 21.4753 18.6172 20.3656 18.6172C19.2556 18.6172 18.5171 18.6191 17.9681 18.6928C17.4463 18.7631 17.2384 18.8829 17.1051 19.0163C16.9717 19.1497 16.8518 19.3576 16.7816 19.8793C16.7078 20.4283 16.7058 21.1669 16.7058 22.2768C16.7058 23.3866 16.7078 24.1253 16.7816 24.6743C16.8517 25.1963 16.9716 25.4051 17.1051 25.5386C17.2384 25.6718 17.4464 25.7918 17.9681 25.8621C18.5171 25.9358 19.2556 25.9377 20.3656 25.9377C21.4753 25.9377 22.2141 25.9357 22.7631 25.8621C23.2851 25.7918 23.4938 25.6719 23.6273 25.5386C23.7607 25.4051 23.8806 25.1963 23.9507 24.6743C24.0244 24.1253 24.0264 23.3866 24.0264 22.2768ZM25.9014 22.2768C25.9014 23.3339 25.9032 24.2216 25.8087 24.9246C25.7106 25.6544 25.4928 26.3243 24.9529 26.8642C24.4131 27.4041 23.7432 27.6218 23.0132 27.7199C22.3103 27.8144 21.4227 27.8127 20.3656 27.8127C19.3088 27.8127 18.4219 27.8143 17.7191 27.7199C16.9892 27.6218 16.3192 27.4039 15.7793 26.8642C15.2394 26.3243 15.0218 25.6544 14.9237 24.9246C14.8292 24.2216 14.8308 23.3339 14.8308 22.2768C14.8308 21.2201 14.8292 20.3332 14.9237 19.6303C15.0218 18.9003 15.2394 18.2304 15.7793 17.6906C16.3192 17.1507 16.9891 16.9331 17.7191 16.8349C18.4219 16.7404 19.3088 16.7422 20.3656 16.7422C21.4227 16.7422 22.3103 16.7404 23.0132 16.8349C23.7432 16.9331 24.4131 17.1507 24.9529 17.6906C25.4927 18.2304 25.7106 18.9004 25.8087 19.6303C25.9031 20.3332 25.9014 21.2201 25.9014 22.2768Z"
+                fill="#F8F0E3" />
+              <path
+                d="M11.3831 22.2768C11.3831 21.1669 11.3812 20.4283 11.3074 19.8793C11.2372 19.3577 11.1172 19.1497 10.9839 19.0163C10.8505 18.8828 10.6417 18.7631 10.1196 18.6928C9.57068 18.6191 8.832 18.6172 7.72218 18.6172C6.61225 18.6172 5.87364 18.6191 5.32471 18.6928C4.80296 18.7631 4.59508 18.8829 4.46168 19.0163C4.32828 19.1497 4.20838 19.3576 4.13819 19.8793C4.06439 20.4283 4.0625 21.1669 4.0625 22.2768C4.0625 23.3866 4.06444 24.1253 4.13819 24.6743C4.20838 25.1963 4.32824 25.4051 4.46168 25.5386C4.59508 25.6718 4.80311 25.7918 5.32471 25.8621C5.87364 25.9358 6.61225 25.9377 7.72218 25.9377C8.83198 25.9377 9.57068 25.9357 10.1196 25.8621C10.6417 25.7918 10.8505 25.6719 10.9839 25.5386C11.1173 25.4051 11.2372 25.1963 11.3074 24.6743C11.3811 24.1253 11.3831 23.3866 11.3831 22.2768ZM13.258 22.2768C13.258 23.3339 13.2598 24.2216 13.1653 24.9246C13.0671 25.6544 12.8495 26.3243 12.3096 26.8642C11.7697 27.4041 11.0998 27.6218 10.3699 27.7199C9.6669 27.8144 8.77929 27.8127 7.72218 27.8127C6.6654 27.8127 5.77852 27.8143 5.07569 27.7199C4.34579 27.6218 3.67584 27.4039 3.13599 26.8642C2.59611 26.3243 2.37841 25.6544 2.28028 24.9246C2.18578 24.2216 2.1875 23.3339 2.1875 22.2768C2.1875 21.2201 2.18583 20.3332 2.28028 19.6303C2.37841 18.9003 2.59611 18.2304 3.13599 17.6906C3.67586 17.1507 4.34573 16.9331 5.07569 16.8349C5.77852 16.7404 6.66539 16.7422 7.72218 16.7422C8.7793 16.7422 9.6669 16.7404 10.3699 16.8349C11.0998 16.9331 11.7697 17.1507 12.3096 17.6906C12.8494 18.2304 13.0671 18.9004 13.1653 19.6303C13.2598 20.3332 13.258 21.2201 13.258 22.2768Z"
+                fill="#F8F0E3" />
+              <path
+                d="M26.5625 8.04931C26.5624 7.8607 26.4985 7.62911 26.1793 7.21069C25.8433 6.77036 25.3234 6.24625 24.5386 5.46143C23.7536 4.67643 23.2298 4.15559 22.7893 3.81958C22.3706 3.50015 22.1381 3.4375 21.9495 3.4375C21.7609 3.4376 21.5291 3.50052 21.1109 3.81958C20.6705 4.15559 20.1466 4.67643 19.3616 5.46143C18.5766 6.24644 18.0558 6.7703 17.7198 7.21069C17.4006 7.62892 17.3378 7.86075 17.3376 8.04931C17.3376 8.238 17.4003 8.47046 17.7198 8.88916C18.0558 9.32956 18.5766 9.85343 19.3616 10.6384C20.1464 11.4233 20.6705 11.9431 21.1109 12.2791C21.5293 12.5983 21.7609 12.6622 21.9495 12.6624C22.1381 12.6624 22.3705 12.5985 22.7893 12.2791C23.2296 11.943 23.7538 11.4232 24.5386 10.6384C25.3234 9.85363 25.8431 9.32949 26.1793 8.88916C26.4988 8.47039 26.5625 8.23801 26.5625 8.04931ZM28.4375 8.04931C28.4375 8.81281 28.1176 9.44131 27.6709 10.0268C27.2406 10.5907 26.6118 11.2166 25.8643 11.9641C25.1168 12.7116 24.4909 13.3405 23.927 13.7708C23.3415 14.2175 22.713 14.5374 21.9495 14.5374C21.1863 14.5372 20.5585 14.2174 19.9731 13.7708C19.4093 13.3405 18.7834 12.7116 18.0359 11.9641C17.2885 11.2167 16.6595 10.5907 16.2293 10.0268C15.7825 9.44131 15.4626 8.81281 15.4626 8.04931C15.4628 7.28604 15.7826 6.65842 16.2293 6.073C16.6595 5.50909 17.2884 4.88325 18.0359 4.13574C18.7834 3.38822 19.4093 2.75935 19.9731 2.3291C20.5586 1.88244 21.1861 1.56264 21.9495 1.5625C22.713 1.5625 23.3415 1.88234 23.927 2.3291C24.4909 2.75935 25.1169 3.38831 25.8643 4.13574C26.6118 4.88321 27.2406 5.50911 27.6709 6.073C28.1175 6.6584 28.4374 7.28607 28.4375 8.04931Z"
+                fill="#F8F0E3" />
+            </svg>
+
+          </span><span class="nav__text">Каталог</span></a>
+        <a class="nav__link" href="favorites.html"><span class="icon icon--30" aria-hidden="true"><svg width="30"
+              height="30" viewBox="0 0 30 30" fill="none" xmlns="http://www.w3.org/2000/svg">
+              <path
+                d="M20 17.5569V14.436C20 11.7556 20 10.4154 19.2677 9.58269C18.5355 8.75 17.357 8.75 15 8.75C12.643 8.75 11.4645 8.75 10.7322 9.58269C10 10.4154 10 11.7556 10 14.436V17.5569C10 19.4921 10 20.4599 10.4078 20.8827C10.6023 21.0844 10.8479 21.211 11.1094 21.2448C11.6578 21.3153 12.2982 20.6781 13.579 19.4036C14.1451 18.8402 14.4282 18.5586 14.7557 18.4844C14.917 18.4479 15.083 18.4479 15.2443 18.4844C15.5718 18.5586 15.8549 18.8402 16.421 19.4036C17.7019 20.6781 18.3423 21.3153 18.8906 21.2448C19.1521 21.211 19.3976 21.0844 19.5921 20.8827C20 20.4599 20 19.4921 20 17.5569Z"
+                stroke-width="1.5" stroke-linecap="round" stroke="#F8F0E3" />
+              <path
+                d="M27.5 15C27.5 21.9035 21.9035 27.5 15 27.5C8.09644 27.5 2.5 21.9035 2.5 15C2.5 8.09644 8.09644 2.5 15 2.5C21.9035 2.5 27.5 8.09644 27.5 15Z"
+                stroke-width="1.5" stroke-linecap="round" stroke="#F8F0E3" />
+            </svg>
+          </span><span class="nav__text">Избранное</span></a>
+        <a class="nav__link" href="my-listings.html"><span class="icon icon--30" aria-hidden="true"><svg width="30"
+              height="30" viewBox="0 0 30 30" fill="none" xmlns="http://www.w3.org/2000/svg">
+              <path
+                d="M2.5 17.5C2.5 12.786 2.5 10.4289 3.96446 8.96446C5.42894 7.5 7.78595 7.5 12.5 7.5H17.5C22.214 7.5 24.5711 7.5 26.0355 8.96446C27.5 10.4289 27.5 12.786 27.5 17.5C27.5 22.214 27.5 24.5711 26.0355 26.0355C24.5711 27.5 22.214 27.5 17.5 27.5H12.5C7.78595 27.5 5.42894 27.5 3.96446 26.0355C2.5 24.5711 2.5 22.214 2.5 17.5Z"
+                stroke-linecap="round" stroke="#F8F0E3" />
+              <path d="M10 13.75V16.25" stroke-linecap="round" stroke="#F8F0E3" />
+              <path d="M20 13.75V16.25" stroke-linecap="round" stroke="#F8F0E3" />
+              <path d="M11.4639 5C11.9787 3.54351 13.3677 2.5 15.0005 2.5C16.6332 2.5 18.0224 3.54351 18.5371 5"
+                stroke-linecap="round" stroke="#F8F0E3" />
+              <path
+                d="M27.0951 10.8821L26.995 10.9472C23.2989 13.3497 21.4163 14.5734 19.4509 15.184C16.5522 16.0847 13.4485 16.0847 10.5498 15.184C8.56664 14.5679 6.66463 13.3395 2.90234 10.894"
+                stroke-linecap="round" stroke="#F8F0E3" />
+            </svg>
+          </span><span class="nav__text">Мои
+            объявления</span></a>
+        <a class="nav__link nav__link--active" href="messages.html" aria-current="page"><span class="icon icon--30"
+            aria-hidden="true"><svg width="30" height="30" viewBox="0 0 30 30" fill="none"
+              xmlns="http://www.w3.org/2000/svg">
+              <path
+                d="M15 27.5C21.9035 27.5 27.5 21.9035 27.5 15C27.5 8.09644 21.9035 2.5 15 2.5C8.09644 2.5 2.5 8.09644 2.5 15C2.5 16.9996 2.96952 18.8895 3.80432 20.5656C4.02617 21.011 4.10001 21.5201 3.9714 22.0007L3.22689 24.7834C2.90369 25.9913 4.00876 27.0963 5.21669 26.7731L7.99924 26.0286C8.47991 25.9 8.98901 25.9739 9.43441 26.1956C11.1105 27.0305 13.0004 27.5 15 27.5Z"
+                stroke-width="1.5" stroke-linecap="round" stroke="#F8F0E3" />
+              <path d="M10 15H10.0112M14.9888 15H15M19.9888 15H20" stroke-width="1.5" stroke-linecap="round"
+                stroke-linejoin="round" stroke="#F8F0E3" />
+            </svg>
+          </span><span class="nav__text">Сообщения</span><span class="nav__badge">1</span></a>
+        <a class="nav__link" href="profile.html"><span class="icon icon--30" aria-hidden="true"><svg width="30"
+              height="30" viewBox="0 0 30 30" fill="none" xmlns="http://www.w3.org/2000/svg">
+              <path
+                d="M18.75 11.25C18.75 13.3211 17.0711 15 15 15C12.9289 15 11.25 13.3211 11.25 11.25C11.25 9.17893 12.9289 7.5 15 7.5C17.0711 7.5 18.75 9.17893 18.75 11.25Z"
+                stroke-width="1.5" stroke-linecap="round" stroke="#F8F0E3" />
+              <path
+                d="M27.5 15C27.5 21.9036 21.9036 27.5 15 27.5C8.09644 27.5 2.5 21.9036 2.5 15C2.5 8.09644 8.09644 2.5 15 2.5C21.9036 2.5 27.5 8.09644 27.5 15Z"
+                stroke-width="1.5" stroke-linecap="round" stroke="#F8F0E3" />
+              <path d="M22.461 25C22.2621 21.3856 21.1555 18.75 14.9995 18.75C8.84365 18.75 7.73702 21.3856 7.53809 25"
+                stroke-width="1.5" stroke-linecap="round" stroke="#F8F0E3" />
+            </svg>
+          </span><span class="nav__text">Профиль</span></a>
+      </nav>
+    </aside>
+
+    <!-- Контент -->
+    <main class="content">
+      <header class="page-head">
+        <h1 class="page-title">Сообщения</h1>
+        <button class="page-head__bell" type="button" aria-label="Уведомления"><span class="icon icon--28"
+            aria-hidden="true"><svg width="28" height="28" viewBox="0 0 28 28" fill="none"
+              xmlns="http://www.w3.org/2000/svg">
+              <path
+                d="M14.0002 1.45834C9.00663 1.45834 4.95854 5.50643 4.95854 10.5V11.3215C4.95854 12.1345 4.71787 12.9295 4.26686 13.6059L2.92682 15.616C1.37154 17.9489 2.55887 21.1199 5.26389 21.8576C6.14544 22.0981 7.03443 22.3014 7.92857 22.4678L7.93079 22.4737C8.82794 24.8676 11.2258 26.5417 14.0002 26.5417C16.7745 26.5417 19.1723 24.8676 20.0695 22.4737L20.0717 22.4678C20.9659 22.3014 21.855 22.0981 22.7365 21.8576C25.4415 21.1199 26.6289 17.9489 25.0736 15.616L23.7335 13.6059C23.2825 12.9295 23.0418 12.1345 23.0418 11.3215V10.5C23.0418 5.50643 18.9937 1.45834 14.0002 1.45834ZM17.9393 22.7932C15.3226 23.1058 12.6776 23.1057 10.0609 22.7931C10.8903 23.9849 12.333 24.7917 14.0002 24.7917C15.6672 24.7917 17.1099 23.9849 17.9393 22.7932ZM6.70854 10.5C6.70854 6.47293 9.97313 3.20834 14.0002 3.20834C18.0273 3.20834 21.2918 6.47293 21.2918 10.5V11.3215C21.2918 12.4801 21.6348 13.6127 22.2774 14.5767L23.6175 16.5867C24.5102 17.9257 23.8287 19.7458 22.276 20.1693C16.8578 21.647 11.1426 21.647 5.72434 20.1693C4.17171 19.7458 3.49021 17.9257 4.38291 16.5867L5.72294 14.5767C6.3656 13.6127 6.70854 12.4801 6.70854 11.3215V10.5Z"
+                fill-rule="evenodd" clip-rule="evenodd" fill="#20232A" />
+            </svg>
+          </span></button>
+      </header>
+
+      <div class="messenger">
+
+        <!-- Список диалогов -->
+        <section class="chats" aria-label="Диалоги">
+          <input class="chats__radio" type="radio" name="chats-filter" id="filter-all" checked>
+          <input class="chats__radio" type="radio" name="chats-filter" id="filter-unread">
+
+          <div class="chats__tabs" role="group" aria-label="Фильтр диалогов">
+            <label class="chats__tab chats__tab--all" for="filter-all">Все <span class="chats__count">6</span></label>
+            <label class="chats__tab chats__tab--unread" for="filter-unread">Непрочитанные <span
+                class="chats__count">2</span></label>
+          </div>
+
+          <ul class="chats__list">
+            <li>
+              <a class="dialog dialog--unread dialog--active" href="#" aria-current="true">
+                <span class="avatar avatar--50 placeholder" role="img" aria-label="Аватар"></span>
+                <span class="dialog__body">
+                  <span class="dialog__row">
+                    <span class="dialog__name">Иван Васильев</span>
+                    <time class="dialog__time">14:32</time>
+                  </span>
+                  <span class="dialog__row">
+                    <span class="dialog__preview">Отлично, договорились!</span>
+                    <svg class="tick dialog__tick" width="12" height="12" aria-hidden="true">
+                      <use href="#tick-double"></use>
+                    </svg>
+                  </span>
+                </span>
+              </a>
+            </li>
+            <li>
+              <a class="dialog" href="#">
+                <span class="avatar avatar--50 placeholder" role="img" aria-label="Аватар"></span>
+                <span class="dialog__body">
+                  <span class="dialog__row">
+                    <span class="dialog__name">Семен Иванов</span>
+                    <time class="dialog__time">12:08</time>
+                  </span>
+                  <span class="dialog__row">
+                    <span class="dialog__preview">Хорошо</span>
+                    <svg class="tick dialog__tick" width="12" height="12" aria-hidden="true">
+                      <use href="#tick-single"></use>
+                    </svg>
+                  </span>
+                </span>
+              </a>
+            </li>
+            <li>
+              <a class="dialog" href="#">
+                <span class="avatar avatar--50 placeholder" role="img" aria-label="Аватар"></span>
+                <span class="dialog__body">
+                  <span class="dialog__row">
+                    <span class="dialog__name">Анна Павлова</span>
+                    <time class="dialog__time">11:38</time>
+                  </span>
+                  <span class="dialog__row">
+                    <span class="dialog__preview">Будем вас ждать.</span>
+                    <svg class="tick dialog__tick" width="12" height="12" aria-hidden="true">
+                      <use href="#tick-double"></use>
+                    </svg>
+                  </span>
+                </span>
+              </a>
+            </li>
+            <li>
+              <a class="dialog dialog--unread" href="#">
+                <span class="avatar avatar--50 placeholder" role="img" aria-label="Аватар"></span>
+                <span class="dialog__body">
+                  <span class="dialog__row">
+                    <span class="dialog__name">Иван Ахматов</span>
+                    <time class="dialog__time">10:42</time>
+                  </span>
+                  <span class="dialog__row">
+                    <span class="dialog__preview">Какова точная стоимость?</span>
+                    <svg class="tick dialog__tick" width="12" height="12" aria-hidden="true">
+                      <use href="#tick-single"></use>
+                    </svg>
+                  </span>
+                </span>
+              </a>
+            </li>
+            <li>
+              <a class="dialog" href="#">
+                <span class="avatar avatar--50 placeholder" role="img" aria-label="Аватар"></span>
+                <span class="dialog__body">
+                  <span class="dialog__row">
+                    <span class="dialog__name">Анастасия Ан</span>
+                    <time class="dialog__time">10:26</time>
+                  </span>
+                  <span class="dialog__row">
+                    <span class="dialog__preview">Здравствуйте!</span>
+                    <svg class="tick dialog__tick" width="12" height="12" aria-hidden="true">
+                      <use href="#tick-double"></use>
+                    </svg>
+                  </span>
+                </span>
+              </a>
+            </li>
+            <li>
+              <a class="dialog" href="#">
+                <span class="avatar avatar--50 placeholder" role="img" aria-label="Аватар"></span>
+                <span class="dialog__body">
+                  <span class="dialog__row">
+                    <span class="dialog__name">Константин Львов</span>
+                    <time class="dialog__time">09:56</time>
+                  </span>
+                  <span class="dialog__row">
+                    <span class="dialog__preview">Отлично, договорились!</span>
+                    <svg class="tick dialog__tick" width="12" height="12" aria-hidden="true">
+                      <use href="#tick-single"></use>
+                    </svg>
+                  </span>
+                </span>
+              </a>
+            </li>
+          </ul>
+        </section>
+
+        <!-- Окно переписки -->
+        <section class="chat" aria-label="Переписка с Иваном Васильевым">
+          <header class="chat__head">
+            <span class="avatar avatar--50 placeholder" role="img" aria-label="Аватар"></span>
+            <div class="chat__user">
+              <h2 class="chat__name">Иван Васильев</h2>
+              <p class="chat__status"><span class="chat__dot" aria-hidden="true"></span>В сети</p>
+            </div>
+          </header>
+
+          <div class="chat__messages">
+            <article class="message message--in">
+              <details class="msg-menu" name="msg-menu">
+                <summary class="msg-menu__toggle" aria-label="Действия с сообщением"><span class="msg-menu__icon"
+                    aria-hidden="true"><svg width="20" height="20" viewBox="0 0 12 12" fill="currentColor"
+                      xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+                      <path
+                        d="M6 3.5C5.44772 3.5 5 3.05228 5 2.5C5 1.94772 5.44772 1.5 6 1.5C6.55228 1.5 7 1.94772 7 2.5C7 3.05228 6.55228 3.5 6 3.5Z"
+                        stroke-width="0.5" stroke-linecap="round" stroke="currentColor" />
+                      <path
+                        d="M6 7C5.44772 7 5 6.55228 5 6C5 5.44772 5.44772 5 6 5C6.55228 5 7 5.44772 7 6C7 6.55228 6.55228 7 6 7Z"
+                        stroke-width="0.5" stroke-linecap="round" stroke="currentColor" />
+                      <path
+                        d="M6 10.5C5.44772 10.5 5 10.0523 5 9.5C5 8.94772 5.44772 8.5 6 8.5C6.55228 8.5 7 8.94772 7 9.5C7 10.0523 6.55228 10.5 6 10.5Z"
+                        stroke-width="0.5" stroke-linecap="round" stroke="currentColor" />
+                    </svg></span></summary>
+                <div class="msg-menu__panel">
+                  <button class="msg-menu__item" type="button">Удалить сообщение у меня</button>
+                  <button class="msg-menu__item" type="button">Удалить сообщение у всех</button>
+                </div>
+              </details>
+              <p class="message__text">Здравствуйте! Интересует кофейня.<br>Можно узнать, какая средняя выручка в месяц
+                и есть ли постоянные клиенты?</p>
+              <span class="message__meta"><time>14:27</time><svg class="tick " width="12" height="12"
+                  aria-hidden="true">
+                  <use href="#tick-double"></use>
+                </svg></span>
+            </article>
+            <article class="message message--out">
+              <details class="msg-menu" name="msg-menu">
+                <summary class="msg-menu__toggle" aria-label="Действия с сообщением"><span class="msg-menu__icon"
+                    aria-hidden="true"><svg width="20" height="20" viewBox="0 0 12 12" fill="currentColor"
+                      xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+                      <path
+                        d="M6 3.5C5.44772 3.5 5 3.05228 5 2.5C5 1.94772 5.44772 1.5 6 1.5C6.55228 1.5 7 1.94772 7 2.5C7 3.05228 6.55228 3.5 6 3.5Z"
+                        stroke-width="0.5" stroke-linecap="round" stroke="currentColor" />
+                      <path
+                        d="M6 7C5.44772 7 5 6.55228 5 6C5 5.44772 5.44772 5 6 5C6.55228 5 7 5.44772 7 6C7 6.55228 6.55228 7 6 7Z"
+                        stroke-width="0.5" stroke-linecap="round" stroke="currentColor" />
+                      <path
+                        d="M6 10.5C5.44772 10.5 5 10.0523 5 9.5C5 8.94772 5.44772 8.5 6 8.5C6.55228 8.5 7 8.94772 7 9.5C7 10.0523 6.55228 10.5 6 10.5Z"
+                        stroke-width="0.5" stroke-linecap="round" stroke="currentColor" />
+                    </svg></span></summary>
+                <div class="msg-menu__panel">
+                  <button class="msg-menu__item" type="button">Удалить сообщение у меня</button>
+                  <button class="msg-menu__item" type="button">Удалить сообщение у всех</button>
+                </div>
+              </details>
+              <p class="message__text">Добрый день! Средняя выручка - около 240&nbsp;000&nbsp;₽ в месяц. Есть постоянные
+                клиенты и действующие договоры с поставщиками</p>
+              <span class="message__meta"><time>14:27</time><svg class="tick " width="12" height="12"
+                  aria-hidden="true">
+                  <use href="#tick-double"></use>
+                </svg></span>
+            </article>
+            <article class="message message--in">
+              <details class="msg-menu" name="msg-menu">
+                <summary class="msg-menu__toggle" aria-label="Действия с сообщением"><span class="msg-menu__icon"
+                    aria-hidden="true"><svg width="20" height="20" viewBox="0 0 12 12" fill="currentColor"
+                      xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+                      <path
+                        d="M6 3.5C5.44772 3.5 5 3.05228 5 2.5C5 1.94772 5.44772 1.5 6 1.5C6.55228 1.5 7 1.94772 7 2.5C7 3.05228 6.55228 3.5 6 3.5Z"
+                        stroke-width="0.5" stroke-linecap="round" stroke="currentColor" />
+                      <path
+                        d="M6 7C5.44772 7 5 6.55228 5 6C5 5.44772 5.44772 5 6 5C6.55228 5 7 5.44772 7 6C7 6.55228 6.55228 7 6 7Z"
+                        stroke-width="0.5" stroke-linecap="round" stroke="currentColor" />
+                      <path
+                        d="M6 10.5C5.44772 10.5 5 10.0523 5 9.5C5 8.94772 5.44772 8.5 6 8.5C6.55228 8.5 7 8.94772 7 9.5C7 10.0523 6.55228 10.5 6 10.5Z"
+                        stroke-width="0.5" stroke-linecap="round" stroke="currentColor" />
+                    </svg></span></summary>
+                <div class="msg-menu__panel">
+                  <button class="msg-menu__item" type="button">Удалить сообщение у меня</button>
+                  <button class="msg-menu__item" type="button">Удалить сообщение у всех</button>
+                </div>
+              </details>
+              <p class="message__text">Отлично, буду на связи.<br>Можно встретиться в ближайшие дни?<br>Хотелось бы
+                посмотреть объект.</p>
+              <span class="message__meta"><time>14:27</time><svg class="tick " width="12" height="12"
+                  aria-hidden="true">
+                  <use href="#tick-double"></use>
+                </svg></span>
+            </article>
+            <article class="message message--out">
+              <details class="msg-menu" name="msg-menu">
+                <summary class="msg-menu__toggle" aria-label="Действия с сообщением"><span class="msg-menu__icon"
+                    aria-hidden="true"><svg width="20" height="20" viewBox="0 0 12 12" fill="currentColor"
+                      xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+                      <path
+                        d="M6 3.5C5.44772 3.5 5 3.05228 5 2.5C5 1.94772 5.44772 1.5 6 1.5C6.55228 1.5 7 1.94772 7 2.5C7 3.05228 6.55228 3.5 6 3.5Z"
+                        stroke-width="0.5" stroke-linecap="round" stroke="currentColor" />
+                      <path
+                        d="M6 7C5.44772 7 5 6.55228 5 6C5 5.44772 5.44772 5 6 5C6.55228 5 7 5.44772 7 6C7 6.55228 6.55228 7 6 7Z"
+                        stroke-width="0.5" stroke-linecap="round" stroke="currentColor" />
+                      <path
+                        d="M6 10.5C5.44772 10.5 5 10.0523 5 9.5C5 8.94772 5.44772 8.5 6 8.5C6.55228 8.5 7 8.94772 7 9.5C7 10.0523 6.55228 10.5 6 10.5Z"
+                        stroke-width="0.5" stroke-linecap="round" stroke="currentColor" />
+                    </svg></span></summary>
+                <div class="msg-menu__panel">
+                  <button class="msg-menu__item" type="button">Удалить сообщение у меня</button>
+                  <button class="msg-menu__item" type="button">Удалить сообщение у всех</button>
+                </div>
+              </details>
+              <p class="message__text">Отлично, договорились</p>
+              <span class="message__meta"><time>14:27</time><svg class="tick " width="12" height="12"
+                  aria-hidden="true">
+                  <use href="#tick-double"></use>
+                </svg></span>
+            </article>
+          </div>
+
+          <form class="chat__form" action="#" method="post">
+            <div class="chat__field">
+              <label class="visually-hidden" for="message">Сообщение</label>
+              <input class="chat__input" id="message" type="text" name="message" placeholder="Написать сообщение..."
+                autocomplete="off">
+              <button class="chat__attach" type="button" aria-label="Прикрепить файл"><span class="icon icon--20"
+                  aria-hidden="true"><img src="../assets/icons/attach.svg" alt="" aria-hidden="true"></span></button>
+            </div>
+            <button class="chat__send" type="submit" aria-label="Отправить"><span class="icon icon--24"
+                aria-hidden="true"><img src="../assets/icons/send.svg" alt="" aria-hidden="true"></span></button>
+          </form>
+        </section>
+
+      </div>
+    </main>
+
+  </div>
+  <script src="../js/main.js"></script>
+</body>
+
+</html>

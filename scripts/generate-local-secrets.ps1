@@ -18,6 +18,7 @@ $lines.AddRange([string[]](Get-Content -LiteralPath $envPath))
 $secretNames = @(
     'POSTGRES_PASSWORD', 'RABBITMQ_DEFAULT_PASS', 'AUTH_DB_PASSWORD',
     'LISTING_DB_PASSWORD', 'MODERATION_DB_PASSWORD', 'ANALYTIC_AI_DB_PASSWORD',
+    'MESSAGING_DB_PASSWORD', 'TINODE_DB_PASSWORD', 'TINODE_AUTH_BRIDGE_SECRET',
     'AUTH_GATEWAY_SECRET', 'LISTING_GATEWAY_SECRET', 'SEARCH_GATEWAY_SECRET',
     'MODERATION_GATEWAY_SECRET', 'MESSAGING_GATEWAY_SECRET', 'NOTIFICATION_GATEWAY_SECRET',
     'AUTH_MODERATION_SECRET', 'LISTING_MODERATION_SECRET', 'MONGO_ROOT_PASSWORD',
@@ -46,6 +47,45 @@ try {
     }
 } finally {
     $rng.Dispose()
+}
+
+# Tinode API signing key material and a matching non-root client key.
+$tinodeKeyNames = @('TINODE_API_KEY_SALT', 'TINODE_UID_ENCRYPTION_KEY', 'TINODE_AUTH_TOKEN_KEY')
+foreach ($name in $tinodeKeyNames) {
+    $matches = @()
+    for ($i = 0; $i -lt $lines.Count; $i++) {
+        if ($lines[$i] -match ('^' + [regex]::Escape($name) + '=')) { $matches += $i }
+    }
+    if ($matches.Count -gt 1) { throw "Duplicate $name entries in $envPath." }
+    $index = if ($matches.Count -eq 1) { $matches[0] } else { -1 }
+    $mustGenerate = $Rotate -or $index -lt 0 -or $lines[$index] -match '=replace-with'
+    if ($mustGenerate) {
+        $byteCount = if ($name -eq 'TINODE_UID_ENCRYPTION_KEY') { 16 } else { 32 }
+        $material = [byte[]]::new($byteCount)
+        $generator = [System.Security.Cryptography.RandomNumberGenerator]::Create()
+        try { $generator.GetBytes($material) } finally { $generator.Dispose() }
+        $value = [Convert]::ToBase64String($material)
+        if ($index -ge 0) { $lines[$index] = "$name=$value" } else { $lines.Add("$name=$value") }
+    }
+}
+
+$saltIndex = -1
+$clientKeyIndex = -1
+for ($i = 0; $i -lt $lines.Count; $i++) {
+    if ($lines[$i] -match '^TINODE_API_KEY_SALT=') { $saltIndex = $i }
+    if ($lines[$i] -match '^TINODE_API_KEY=') { $clientKeyIndex = $i }
+}
+if ($saltIndex -ge 0 -and ($Rotate -or $clientKeyIndex -lt 0 -or $lines[$clientKeyIndex] -match '=replace-with')) {
+    $saltText = ($lines[$saltIndex] -split '=', 2)[1]
+    $salt = [Convert]::FromBase64String($saltText)
+    $prefix = [byte[]]@(1, 0, 0, 0, 0, 1, 0, 0)
+    $hmac = [System.Security.Cryptography.HMACMD5]::new($salt)
+    try { $signature = $hmac.ComputeHash($prefix) } finally { $hmac.Dispose() }
+    $clientBytes = [byte[]]::new(24)
+    [Array]::Copy($prefix, 0, $clientBytes, 0, $prefix.Length)
+    [Array]::Copy($signature, 0, $clientBytes, $prefix.Length, $signature.Length)
+    $apiKey = [Convert]::ToBase64String($clientBytes).TrimEnd('=').Replace('+', '-').Replace('/', '_')
+    if ($clientKeyIndex -ge 0) { $lines[$clientKeyIndex] = "TINODE_API_KEY=$apiKey" } else { $lines.Add("TINODE_API_KEY=$apiKey") }
 }
 
 $privateKeyLine = -1

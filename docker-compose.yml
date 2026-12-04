@@ -16,6 +16,7 @@ services:
     volumes:
       - public_uploads:/public_uploads:ro
       - auth_avatars:/auth_avatars:ro
+      - tinode_tls:/run/tinode-tls:ro
     depends_on:
       api-gateway:
         condition: service_healthy
@@ -306,22 +307,23 @@ services:
     restart: unless-stopped
 
   messaging-service:
-    profiles: [messaging]
     build:
       context: .
       dockerfile: messaging-service/Dockerfile
-    <<: *app-hardening
     environment:
-      RABBITMQ_URL: ${RABBITMQ_URL_DOCKER:?Set RABBITMQ_URL_DOCKER in the root .env file}
-      MONGODB_URL: mongodb://messaging_app:${MESSAGING_MONGO_PASSWORD:?Set MESSAGING_MONGO_PASSWORD in the root .env file}@mongo:27017/messaging_db?authSource=messaging_db
+      DATABASE_URL: postgresql+asyncpg://messaging_app:${MESSAGING_DB_PASSWORD:?Set MESSAGING_DB_PASSWORD in the root .env file}@postgres:5432/messaging_db?ssl=require
       GATEWAY_SHARED_SECRET: ${MESSAGING_GATEWAY_SECRET:?Set MESSAGING_GATEWAY_SECRET in the root .env file}
-      CORS_ORIGINS: ${MESSAGING_CORS_ORIGINS:-http://localhost:3000}
+      AUTH_MODERATION_SECRET: ${AUTH_MODERATION_SECRET:?Set AUTH_MODERATION_SECRET in the root .env file}
+      AUTH_URL: http://api-gateway:8000
+      AUTH_INTERNAL_URL: http://auth-service:8000
+      TINODE_API_KEY: ${TINODE_API_KEY:?Set TINODE_API_KEY in the root .env file}
+      TINODE_AUTH_BRIDGE_SECRET: ${TINODE_AUTH_BRIDGE_SECRET:?Set TINODE_AUTH_BRIDGE_SECRET in the root .env file}
     depends_on:
-      mongo:
+      postgres:
         condition: service_healthy
-      mongo-bootstrap:
+      postgres-bootstrap:
         condition: service_completed_successfully
-      rabbitmq:
+      auth-service:
         condition: service_healthy
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health')"]
@@ -330,6 +332,83 @@ services:
       retries: 10
     networks: [backend]
     restart: unless-stopped
+
+  tinode:
+    build:
+      context: .
+      dockerfile: messaging-service/tinode.Dockerfile
+    environment:
+      STORE_USE_ADAPTER: postgres
+      POSTGRES_DSN: postgresql://tinode_app:${TINODE_DB_PASSWORD:?Set TINODE_DB_PASSWORD in the root .env file}@postgres:5432/tinode_db?sslmode=require&connect_timeout=10
+      API_KEY_SALT: ${TINODE_API_KEY_SALT:?Set TINODE_API_KEY_SALT in the root .env file}
+      UID_ENCRYPTION_KEY: ${TINODE_UID_ENCRYPTION_KEY:?Set TINODE_UID_ENCRYPTION_KEY in the root .env file}
+      AUTH_TOKEN_KEY: ${TINODE_AUTH_TOKEN_KEY:?Set TINODE_AUTH_TOKEN_KEY in the root .env file}
+      MEDIA_HANDLER: fs
+      FS_CORS_ORIGINS: '["http://localhost:8080"]'
+      WAIT_FOR: postgres:5432
+      TINODE_DB_PASSWORD: ${TINODE_DB_PASSWORD:?Set TINODE_DB_PASSWORD in the root .env file}
+      TINODE_AUTH_BRIDGE_SECRET: ${TINODE_AUTH_BRIDGE_SECRET:?Set TINODE_AUTH_BRIDGE_SECRET in the root .env file}
+    volumes:
+      - messaging_uploads:/opt/tinode/uploads
+      - tinode_tls:/run/tinode-tls:ro
+    depends_on:
+      postgres:
+        condition: service_healthy
+      postgres-bootstrap:
+        condition: service_completed_successfully
+      volume-permissions:
+        condition: service_completed_successfully
+      tinode-tls-init:
+        condition: service_completed_successfully
+    healthcheck:
+      test: ["CMD-SHELL", "wget --no-check-certificate -q -O - https://127.0.0.1:6060/stats/expvar/ >/dev/null"]
+      interval: 15s
+      timeout: 5s
+      retries: 12
+    networks: [backend]
+    restart: unless-stopped
+
+  postgres-tls-init:
+    image: alpine:3.20
+    user: "0:0"
+    command:
+      - sh
+      - -ec
+      - |
+        apk add --no-cache openssl >/dev/null
+        if [ ! -s /tls/server.crt ] || [ ! -s /tls/server.key ]; then
+          openssl req -x509 -newkey rsa:3072 -nodes -days 3650 \
+            -keyout /tls/server.key -out /tls/server.crt \
+            -subj '/CN=postgres' \
+            -addext 'subjectAltName=DNS:postgres'
+          chmod 600 /tls/server.key
+          chmod 644 /tls/server.crt
+        fi
+        chown 70:70 /tls/server.key /tls/server.crt
+    volumes:
+      - postgres_tls:/tls
+    restart: "no"
+
+  tinode-tls-init:
+    image: alpine:3.20
+    user: "0:0"
+    command:
+      - sh
+      - -ec
+      - |
+        apk add --no-cache openssl >/dev/null
+        if [ ! -s /tls/server.crt ] || [ ! -s /tls/server.key ]; then
+          openssl req -x509 -newkey rsa:3072 -nodes -days 3650 \
+            -keyout /tls/server.key -out /tls/server.crt \
+            -subj '/CN=localhost' \
+            -addext 'subjectAltName=DNS:tinode,DNS:localhost,IP:127.0.0.1'
+          chmod 600 /tls/server.key
+          chmod 644 /tls/server.crt
+        fi
+        chown 1000:1000 /tls/server.key /tls/server.crt
+    volumes:
+      - tinode_tls:/tls
+    restart: "no"
 
   notification-service:
     build:
@@ -359,6 +438,7 @@ services:
 
   postgres:
     image: postgres:15-alpine
+    command: ["postgres", "-c", "ssl=on", "-c", "ssl_cert_file=/run/postgres-tls/server.crt", "-c", "ssl_key_file=/run/postgres-tls/server.key"]
     environment:
       POSTGRES_USER: ${POSTGRES_USER:-postgres}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in the root .env file}
@@ -367,9 +447,15 @@ services:
       LISTING_DB_PASSWORD: ${LISTING_DB_PASSWORD:?Set LISTING_DB_PASSWORD in the root .env file}
       MODERATION_DB_PASSWORD: ${MODERATION_DB_PASSWORD:?Set MODERATION_DB_PASSWORD in the root .env file}
       ANALYTIC_AI_DB_PASSWORD: ${ANALYTIC_AI_DB_PASSWORD:?Set ANALYTIC_AI_DB_PASSWORD in the root .env file}
+      MESSAGING_DB_PASSWORD: ${MESSAGING_DB_PASSWORD:?Set MESSAGING_DB_PASSWORD in the root .env file}
+      TINODE_DB_PASSWORD: ${TINODE_DB_PASSWORD:?Set TINODE_DB_PASSWORD in the root .env file}
     volumes:
       - postgres_data:/var/lib/postgresql/data
+      - postgres_tls:/run/postgres-tls:ro
       - ./scripts/init-databases.sql:/docker-entrypoint-initdb.d/01-init-databases.sql:ro
+    depends_on:
+      postgres-tls-init:
+        condition: service_completed_successfully
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER}"]
       interval: 5s
@@ -389,6 +475,8 @@ services:
       LISTING_DB_PASSWORD: ${LISTING_DB_PASSWORD:?Set LISTING_DB_PASSWORD in the root .env file}
       MODERATION_DB_PASSWORD: ${MODERATION_DB_PASSWORD:?Set MODERATION_DB_PASSWORD in the root .env file}
       ANALYTIC_AI_DB_PASSWORD: ${ANALYTIC_AI_DB_PASSWORD:?Set ANALYTIC_AI_DB_PASSWORD in the root .env file}
+      MESSAGING_DB_PASSWORD: ${MESSAGING_DB_PASSWORD:?Set MESSAGING_DB_PASSWORD in the root .env file}
+      TINODE_DB_PASSWORD: ${TINODE_DB_PASSWORD:?Set TINODE_DB_PASSWORD in the root .env file}
     volumes:
       - ./scripts/init-databases.sql:/init-databases.sql:ro
     depends_on:
@@ -401,12 +489,13 @@ services:
   volume-permissions:
     image: alpine:3.20
     user: "0:0"
-    command: ["sh", "-ec", "for directory in /auth_avatars /public_uploads /private_uploads /parsers_storage; do mkdir -p \"$$directory\"; chown -R 10001:10001 \"$$directory\"; done"]
+    command: ["sh", "-ec", "for directory in /auth_avatars /public_uploads /private_uploads /parsers_storage /messaging_uploads; do mkdir -p \"$$directory\"; chown -R 10001:10001 \"$$directory\"; done; chown -R 1000:1000 /messaging_uploads"]
     volumes:
       - auth_avatars:/auth_avatars
       - public_uploads:/public_uploads
       - private_uploads:/private_uploads
       - parsers_storage:/parsers_storage
+      - messaging_uploads:/messaging_uploads
     restart: "no"
 
   mongo:
@@ -565,6 +654,9 @@ volumes:
   private_uploads:
   auth_avatars:
   parsers_storage:
+  messaging_uploads:
+  postgres_tls:
+  tinode_tls:
 
 networks:
   edge:

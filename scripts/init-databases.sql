@@ -4,6 +4,8 @@
 \getenv listing_password LISTING_DB_PASSWORD
 \getenv moderation_password MODERATION_DB_PASSWORD
 \getenv analytic_ai_password ANALYTIC_AI_DB_PASSWORD
+\getenv messaging_password MESSAGING_DB_PASSWORD
+\getenv tinode_password TINODE_DB_PASSWORD
 
 SELECT format('CREATE ROLE %I LOGIN PASSWORD %L', 'auth_app', :'auth_password')
 WHERE NOT EXISTS (SELECT FROM pg_roles WHERE rolname = 'auth_app') \gexec
@@ -17,6 +19,12 @@ SELECT format('ALTER ROLE %I WITH LOGIN PASSWORD %L', 'moderation_app', :'modera
 SELECT format('CREATE ROLE %I LOGIN PASSWORD %L', 'analytic_ai_app', :'analytic_ai_password')
 WHERE NOT EXISTS (SELECT FROM pg_roles WHERE rolname = 'analytic_ai_app') \gexec
 SELECT format('ALTER ROLE %I WITH LOGIN PASSWORD %L', 'analytic_ai_app', :'analytic_ai_password') \gexec
+SELECT format('CREATE ROLE %I LOGIN PASSWORD %L', 'messaging_app', :'messaging_password')
+WHERE NOT EXISTS (SELECT FROM pg_roles WHERE rolname = 'messaging_app') \gexec
+SELECT format('ALTER ROLE %I WITH LOGIN PASSWORD %L', 'messaging_app', :'messaging_password') \gexec
+SELECT format('CREATE ROLE %I LOGIN PASSWORD %L', 'tinode_app', :'tinode_password')
+WHERE NOT EXISTS (SELECT FROM pg_roles WHERE rolname = 'tinode_app') \gexec
+SELECT format('ALTER ROLE %I WITH LOGIN PASSWORD %L', 'tinode_app', :'tinode_password') \gexec
 
 SELECT 'CREATE DATABASE auth_db OWNER auth_app'
 WHERE NOT EXISTS (SELECT FROM pg_database WHERE datname = 'auth_db') \gexec
@@ -31,6 +39,12 @@ SELECT 'CREATE DATABASE analytic_ai_db OWNER analytic_ai_app'
 WHERE NOT EXISTS (SELECT FROM pg_database WHERE datname = 'analytic_ai_db') \gexec
 SELECT 'ALTER DATABASE analytic_ai_db OWNER TO analytic_ai_app' \gexec
 
+SELECT 'CREATE DATABASE messaging_db OWNER messaging_app'
+WHERE NOT EXISTS (SELECT FROM pg_database WHERE datname = 'messaging_db') \gexec
+SELECT 'ALTER DATABASE messaging_db OWNER TO messaging_app' \gexec
+SELECT 'CREATE DATABASE tinode_db OWNER tinode_app'
+WHERE NOT EXISTS (SELECT FROM pg_database WHERE datname = 'tinode_db') \gexec
+SELECT 'ALTER DATABASE tinode_db OWNER TO tinode_app' \gexec
 REVOKE ALL ON DATABASE auth_db FROM PUBLIC;
 GRANT CONNECT, TEMPORARY ON DATABASE auth_db TO auth_app;
 REVOKE ALL ON DATABASE listing_db FROM PUBLIC;
@@ -39,6 +53,10 @@ REVOKE ALL ON DATABASE moderation_db FROM PUBLIC;
 GRANT CONNECT, TEMPORARY ON DATABASE moderation_db TO moderation_app;
 REVOKE ALL ON DATABASE analytic_ai_db FROM PUBLIC;
 GRANT CONNECT, TEMPORARY ON DATABASE analytic_ai_db TO analytic_ai_app;
+REVOKE ALL ON DATABASE messaging_db FROM PUBLIC;
+GRANT CONNECT, TEMPORARY ON DATABASE messaging_db TO messaging_app;
+REVOKE ALL ON DATABASE tinode_db FROM PUBLIC;
+GRANT CONNECT, TEMPORARY ON DATABASE tinode_db TO tinode_app;
 
 \connect auth_db
 SELECT format(
@@ -103,3 +121,11 @@ WHERE n.nspname = 'public'
 \gexec
 ALTER SCHEMA public OWNER TO analytic_ai_app;
 GRANT ALL ON SCHEMA public TO analytic_ai_app;
+
+\connect messaging_db
+ALTER SCHEMA public OWNER TO messaging_app;
+GRANT ALL ON SCHEMA public TO messaging_app;
+
+\connect tinode_db
+ALTER SCHEMA public OWNER TO tinode_app;
+GRANT ALL ON SCHEMA public TO tinode_app;

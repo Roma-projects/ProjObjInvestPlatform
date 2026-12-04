@@ -195,46 +195,7 @@ async def route_request(path: str, request: Request) -> Response:
     if moderation_path and claims and claims.get("role") != "moderator":
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Moderator role required")
 
-    if full_path == "/messages" and request.method == "POST":
-        try:
-            body = json.loads(await _read_limited_body(request, 16 * 1024))
-        except (json.JSONDecodeError, UnicodeDecodeError) as exc:
-            raise HTTPException(status_code=400, detail="Invalid JSON request body") from exc
-        if not isinstance(body, dict):
-            raise HTTPException(status_code=422, detail="Expected a JSON object")
-        body.pop("user_id", None)
-        body.pop("sender_id", None)
-        try:
-            participant_id = str(UUID(str(body.get("participant_id", ""))))
-        except ValueError as exc:
-            raise HTTPException(status_code=422, detail="participant_id must be a UUID") from exc
-        payload = {
-            "event": "message.send",
-            "event_id": str(uuid4()),
-            "sender_id": str(claims.get("user_id") or ""),
-            "participant_id": participant_id,
-            "text": body.get("text"),
-            "client_message_id": body.get("client_message_id"),
-            "correlation_id": request.headers.get("X-Request-ID", str(uuid4())),
-        }
-        if not payload["sender_id"] or not payload["text"] or not payload["client_message_id"]:
-            raise HTTPException(status_code=422, detail="participant_id, text and client_message_id are required")
-        if not isinstance(payload["text"], str) or not 1 <= len(payload["text"]) <= 5000:
-            raise HTTPException(status_code=422, detail="text must contain 1 to 5000 characters")
-        message = aio_pika.Message(
-            json.dumps(payload, ensure_ascii=False).encode(),
-            content_type="application/json",
-            delivery_mode=aio_pika.DeliveryMode.PERSISTENT,
-            message_id=payload["event_id"],
-        )
-        await request.app.state.messaging_exchange.publish(message, routing_key="message.send", mandatory=True)
-        return Response(
-            content=json.dumps({"status": "accepted", "correlation_id": payload["correlation_id"]}),
-            status_code=status.HTTP_202_ACCEPTED,
-            media_type="application/json",
-        )
-
-    elif full_path.startswith("/auth/"):
+    if full_path.startswith("/auth/"):
         base_url = settings.auth_url
         upstream_path = full_path
         service_token = settings.auth_gateway_secret
@@ -270,7 +231,7 @@ async def route_request(path: str, request: Request) -> Response:
         base_url = settings.notification_url
         upstream_path = full_path
         service_token = settings.notification_gateway_secret
-    elif full_path.startswith("/messages/"):
+    elif full_path == "/messages" or full_path.startswith("/messages/"):
         base_url = settings.messaging_url
         upstream_path = full_path
         service_token = settings.messaging_gateway_secret
@@ -301,6 +262,8 @@ async def route_request(path: str, request: Request) -> Response:
         body_limit = 6 * 1024 * 1024
     elif full_path.startswith("/listings/") and "/files/" in full_path:
         body_limit = 105 * 1024 * 1024
+    elif full_path.startswith("/messages/"):
+        body_limit = 10 * 1024 * 1024
     else:
         body_limit = 2 * 1024 * 1024
     try:

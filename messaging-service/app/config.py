@@ -13,18 +13,19 @@ class Settings(BaseSettings):
         env_file=".env", env_file_encoding="utf-8", extra="ignore"
     )
 
-    mongodb_url: str
-    rabbitmq_url: str
+    database_url: str
+    auth_url: str = "http://api-gateway:8000"
+    auth_internal_url: str = "http://auth-service:8000"
+    tinode_url: str = "wss://tinode:6060/tinode"
+    tinode_api_key: str = Field(min_length=1)
+    tinode_auth_bridge_secret: str = Field(min_length=32)
     gateway_shared_secret: str = Field(min_length=32)
-    cors_origins: str = "http://localhost:3000"
+    auth_moderation_secret: str = Field(min_length=32)
+    tinode_tls_ca_file: str = "/run/tinode-tls/server.crt"
+    tinode_max_upload_bytes: int = 8 * 1024 * 1024
     log_level: str = "INFO"
     service_name: str = "messaging-service"
     service_port: int = 8004
-
-    @property
-    def cors_origins_list(self) -> list[str]:
-        return [o.strip() for o in self.cors_origins.split(",") if o.strip()]
-
 
 @lru_cache
 def get_settings() -> Settings:

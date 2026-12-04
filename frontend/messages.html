@@ -9,6 +9,7 @@
   <link rel="stylesheet" href="/css/base.css">
   <link rel="stylesheet" href="/css/messages.css">
   <link rel="stylesheet" href="/css/app.css">
+  <script defer src="/vendor/tinode/tinode.prod.js"></script>
 </head>
 <body class="messages-page">
   <header class="messages-header">
@@ -22,17 +23,32 @@
   <main class="messages-shell" id="messages-app">
     <aside class="messages-sidebar">
       <h1>Сообщения</h1>
-      <div id="conversation-list" class="conversation-list" aria-label="Список диалогов"></div>
+      <div class="conversation-filters" role="group" aria-label="Фильтр диалогов">
+        <button type="button" class="is-active" data-chat-filter="all">Все <span id="chat-count-all">0</span></button>
+        <button type="button" data-chat-filter="unread">Непрочитанные <span id="chat-count-unread">0</span></button>
+      </div>
+      <div id="conversation-list" class="conversation-list" aria-label="Список диалогов" aria-live="polite"></div>
     </aside>
     <section class="messages-main" aria-label="Текущий диалог">
+      <header id="conversation-heading" class="conversation-heading" hidden>
+        <span class="conversation-avatar" aria-hidden="true">П</span>
+        <div>
+          <h2 class="conversation-heading__name">Выберите диалог</h2>
+          <p>Личные сообщения</p>
+        </div>
+      </header>
       <div id="message-feed" class="message-feed" aria-live="polite"></div>
       <form id="message-form" class="message-form">
         <label class="visually-hidden" for="message-text">Сообщение</label>
-        <textarea id="message-text" name="text" rows="2" maxlength="5000" placeholder="Напишите сообщение…" required></textarea>
+        <div class="message-compose">
+          <textarea id="message-text" name="text" rows="2" maxlength="5000" placeholder="Напишите сообщение…"></textarea>
+          <input id="message-attachment" type="file" accept="image/*,.pdf,.txt,.doc,.docx" hidden>
+          <button type="button" id="message-attach" aria-label="Прикрепить файл">Прикрепить</button>
+        </div>
         <button type="submit">Отправить</button>
       </form>
     </section>
   </main>
-  <script type="module" src="/js/app.js"></script>
+  <script type="module" src="/js/messages.js"></script>
 </body>
 </html>

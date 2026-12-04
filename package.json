@@ -1,0 +1,5 @@
+{
+  "dependencies": {
+    "tinode-sdk": "^0.25.5"
+  }
+}

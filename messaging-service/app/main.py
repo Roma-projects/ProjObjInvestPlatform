@@ -6,12 +6,10 @@ import logging
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
-from fastapi.middleware.cors import CORSMiddleware
 
 from app.config import get_settings
-from app.rabbitmq.consumer import consumer
-from app.store import store
-from app.api import router as messaging_router
+from app.store import close_store, init_store
+from app.api import router as messaging_router, tinode_router
 
 settings = get_settings()
 logging.basicConfig(
@@ -24,29 +22,18 @@ logger = logging.getLogger(settings.service_name)
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
     logger.info("Starting %s", settings.service_name)
-    await store.connect()
-    await consumer.start()
+    await init_store()
     yield
-    await consumer.stop()
-    await store.close()
+    await close_store()
     logger.info("Stopped %s", settings.service_name)
 
 
 app = FastAPI(
     title="Messaging Service",
-    description="One-to-one text messaging with RabbitMQ commands and MongoDB storage",
+    description="Tinode authentication bridge and UUID identity mapping with PostgreSQL persistence",
     version="0.1.0",
     lifespan=lifespan,
 )
-
-app.add_middleware(
-    CORSMiddleware,
-    allow_origins=settings.cors_origins_list,
-    allow_credentials=True,
-    allow_methods=["*"],
-    allow_headers=["*"],
-)
-
 
 @app.get("/health")
 async def health() -> dict:
@@ -54,3 +41,4 @@ async def health() -> dict:
 
 
 app.include_router(messaging_router)
+app.include_router(tinode_router)

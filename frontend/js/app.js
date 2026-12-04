@@ -34,11 +34,13 @@ import {
 } from '../src/services/moderation.js';
 import { getPublishedListing, search, searchMap } from '../src/services/search.js';
 import {
-  createConversation,
   getConversation,
   getConversations,
   markMessagesRead,
   sendMessage,
+  getTinodePeerForUser,
+  provisionTinodeAccount,
+  getTinode,
   connectNotifications,
 } from '../src/services/chat.js';
 import {
@@ -2341,8 +2343,8 @@ async function loadListingDetail() {
           return;
         }
         try {
-          const conversation = await createConversation(item.seller_id);
-          location.href = `messages.html#${encodeURIComponent(conversation.id || conversation._id)}`;
+          const peer = await getTinodePeerForUser(item.seller_id);
+          location.href = `messages.html#${encodeURIComponent(peer.uid)}`;
         } catch (error) {
           notify(error.message, 'error');
         }
@@ -3270,69 +3272,198 @@ async function loadProfile() {
 async function loadMessages() {
   const app = $('#messages-app');
   if (!app) return;
-  document.addEventListener('miero:notification', async (event) => {
-    if (event.detail?.type !== 'message.new') return;
-    const latest = asItems(await getConversations()).find((item) => item.id === selectedConversation?.id);
-    if (latest) {
-      selectedConversation = latest;
-      await showConversation(latest, list, feed, form);
-    }
-  });
   const list = $('#conversation-list', app);
   const feed = $('#message-feed', app);
   const form = $('#message-form', app);
+  const heading = $('#conversation-heading', app);
+  const filterButtons = $$('.conversation-filters [data-chat-filter]', app);
   let selectedConversation = null;
-  try {
-    const conversations = asItems(await getConversations());
+  let conversations = [];
+  let activeFilter = 'all';
+
+  const refresh = async () => {
+    conversations = asItems(await getConversations());
+    renderConversations();
+    if (selectedConversation) {
+      const selected = conversations.find((item) => item.id === selectedConversation.id) || selectedConversation;
+      await showConversation(selected, list, feed, form, heading);
+    } else if (conversations.length) {
+      selectedConversation = conversations.find((item) => String(item.id) === listingIdFromHash()) || conversations[0];
+      if (!listingIdFromHash()) location.hash = encodeURIComponent(selectedConversation.id);
+      await showConversation(selectedConversation, list, feed, form, heading);
+    } else {
+      renderEmpty(feed, 'Диалогов пока нет. Откройте объявление и нажмите «Написать».');
+    }
+  };
+
+  const renderConversations = () => {
     list.replaceChildren();
-    if (!conversations.length) {
-      list.append(emptyState('Диалогов пока нет. Откройте объявление и нажмите «Написать».'));
+    const unreadTotal = conversations.reduce((sum, item) => sum + Number(item.unread_count || 0), 0);
+    const allCount = $('#chat-count-all', app);
+    const unreadCount = $('#chat-count-unread', app);
+    if (allCount) allCount.textContent = String(conversations.length);
+    if (unreadCount) unreadCount.textContent = String(unreadTotal);
+    const visible = conversations.filter((item) => activeFilter === 'all' || Number(item.unread_count || 0) > 0);
+    if (!visible.length) {
+      renderEmpty(list, activeFilter === 'unread' ? 'Непрочитанных диалогов нет.' : 'Диалогов пока нет.');
       return;
     }
-    conversations.forEach((conversation) => {
+    visible.forEach((conversation) => {
       const button = document.createElement('button');
       button.type = 'button';
-      button.className = 'conversation-link';
-      button.textContent = conversation.last_message?.text || 'Новый диалог';
+      button.className = `conversation-link${selectedConversation?.id === conversation.id ? ' is-active' : ''}`;
       button.dataset.conversationId = conversation.id;
-      button.dataset.participantId = conversation.participant_id || '';
-      button.addEventListener('click', () => {
+      const avatar = document.createElement('span');
+      avatar.className = 'conversation-avatar';
+      avatar.textContent = (conversation.title || 'П').trim().slice(0, 1).toLocaleUpperCase('ru-RU');
+      const details = document.createElement('span');
+      details.className = 'conversation-details';
+      const name = document.createElement('span');
+      name.className = 'conversation-title';
+      name.textContent = conversation.title || 'Пользователь';
+      const preview = document.createElement('span');
+      preview.className = 'conversation-preview';
+      preview.textContent = conversation.last_message?.text || 'Новый диалог';
+      details.append(name, preview);
+      button.append(avatar, details);
+      if (Number(conversation.unread_count) > 0) {
+        const unread = document.createElement('span');
+        unread.className = 'conversation-unread';
+        unread.textContent = String(conversation.unread_count);
+        unread.setAttribute('aria-label', `Непрочитанных: ${conversation.unread_count}`);
+        button.append(unread);
+      }
+      button.addEventListener('click', async () => {
         selectedConversation = conversation;
-        location.hash = conversation.id;
-        showConversation(conversation, list, feed, form);
+        location.hash = encodeURIComponent(conversation.id);
+        await showConversation(conversation, list, feed, form, heading);
+        renderConversations();
       });
       list.append(button);
     });
-    selectedConversation = conversations.find((item) => String(item.id) === listingIdFromHash()) || conversations[0];
-    if (!listingIdFromHash()) location.hash = selectedConversation.id;
-    await showConversation(selectedConversation, list, feed, form);
+  };
+
+  filterButtons.forEach((button) => button.addEventListener('click', () => {
+    activeFilter = button.dataset.chatFilter || 'all';
+    filterButtons.forEach((item) => item.classList.toggle('is-active', item === button));
+    renderConversations();
+  }));
+
+  try {
+    await getTinode();
+    await refresh();
+    window.addEventListener('tinode:contacts-updated', () => void refresh());
+    window.addEventListener('hashchange', () => {
+      const requested = conversations.find((item) => item.id === listingIdFromHash());
+      if (requested) {
+        selectedConversation = requested;
+        void showConversation(requested, list, feed, form, heading);
+        renderConversations();
+      }
+    });
+    const attach = $('#message-attach', app);
+    const fileInput = $('#message-attachment', app);
+    attach?.addEventListener('click', () => fileInput?.click());
+    fileInput?.addEventListener('change', () => {
+      attach.textContent = fileInput.files?.[0]?.name || 'Прикрепить';
+    });
   } catch (error) {
-    list?.replaceChildren(emptyState(`Не удалось загрузить сообщения: ${error.message}`, 'Войти', 'login.html'));
+    renderEmpty(list, `Не удалось загрузить сообщения: ${error.message}`);
+    renderEmpty(feed, 'Проверьте авторизацию и попробуйте обновить страницу.');
   }
 }
 
-async function showConversation(conversation, list, feed, form) {
+function renderEmpty(target, text) {
+  const empty = document.createElement('p');
+  empty.className = 'chat-empty';
+  empty.textContent = text;
+  target?.replaceChildren(empty);
+}
+
+function tinodeFileUrl(ref) {
+  if (typeof ref !== 'string' || !ref) return '';
+  return ref.startsWith('/tinode/') ? ref : `/tinode${ref.startsWith('/') ? '' : '/'}${ref}`;
+}
+
+function renderTinodeMessage(message, topic, feed) {
+  if (!message || message._deleted) return;
+  const bubble = document.createElement('article');
+  const own = message.from === (window.currentTinodeUid || getCurrentTinodeUserId());
+  bubble.className = `message-bubble${own ? ' message-bubble--own' : ''}`;
+  const text = document.createElement('p');
+  text.textContent = message.content?.txt || '';
+  bubble.append(text);
+  const attachments = [];
+  if (message.content?.ent) {
+    message.content.ent.forEach((entity) => {
+      if (entity?.tp === 'EX' && entity.data?.ref) attachments.push(entity.data);
+    });
+  }
+  attachments.forEach((attachment) => {
+    const href = tinodeFileUrl(attachment.ref);
+    if (String(attachment.mime || '').startsWith('image/')) {
+      const image = document.createElement('img');
+      image.className = 'message-bubble__attachment';
+      image.alt = attachment.name || 'Вложенное изображение';
+      image.loading = 'lazy';
+      image.src = href;
+      bubble.append(image);
+    } else {
+      const link = document.createElement('a');
+      link.className = 'message-bubble__file';
+      link.href = href;
+      link.target = '_blank';
+      link.rel = 'noopener noreferrer';
+      link.textContent = attachment.name || 'Открыть вложение';
+      bubble.append(link);
+    }
+  });
+  const meta = document.createElement('span');
+  meta.className = 'message-meta';
+  const time = document.createElement('time');
+  time.dateTime = message.ts instanceof Date ? message.ts.toISOString() : String(message.ts || '');
+  const date = message.ts instanceof Date ? message.ts : new Date(message.ts || Date.now());
+  time.textContent = Number.isNaN(date.getTime()) ? '' : date.toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' });
+  meta.append(time);
+  if (own) {
+    const peer = topic.p2pPeerDesc?.();
+    const tick = document.createElement('span');
+    tick.className = peer?.read >= message.seq ? 'message-read' : '';
+    tick.setAttribute('aria-label', peer?.read >= message.seq ? 'Прочитано' : 'Отправлено');
+    tick.textContent = peer?.read >= message.seq ? '✓✓' : '✓';
+    meta.append(tick);
+  }
+  bubble.append(meta);
+  feed.append(bubble);
+}
+
+async function showConversation(conversation, list, feed, form, heading) {
   if (!conversation?.id) return;
-  const participantId = conversation.participant_id || conversation.participants?.find((id) => id !== loadedUser?.user_id);
-  form.dataset.participantId = participantId || '';
+  form.dataset.participantId = conversation.participant_id || conversation.id;
   $$('.conversation-link', list).forEach((link) => link.classList.toggle('is-active', link.dataset.conversationId === conversation.id));
   try {
-    const history = asItems(await getConversation(conversation.id));
-    feed.replaceChildren();
-    history.slice().reverse().forEach((message) => {
-      const bubble = document.createElement('article');
-      bubble.className = `message-bubble${message.sender_id === loadedUser?.user_id ? ' message-bubble--own' : ''}`;
-      const text = document.createElement('p');
-      text.textContent = message.text || '';
-      const time = document.createElement('time');
-      time.dateTime = message.created_at || '';
-      time.textContent = message.created_at ? new Date(message.created_at).toLocaleString('ru-RU') : '';
-      bubble.append(text, time);
-      feed.append(bubble);
+    const { topic, messages, title } = await getConversation(conversation.participant_id || conversation.id, {
+      onData: (message, activeTopic) => {
+        if (!message) {
+          const latest = [];
+          activeTopic.messages((item) => latest.push(item));
+          feed.replaceChildren();
+          latest.forEach((item) => renderTinodeMessage(item, activeTopic, feed));
+        } else {
+          renderTinodeMessage(message, activeTopic, feed);
+        }
+        feed.scrollTop = feed.scrollHeight;
+      },
     });
+    if (heading) {
+      const name = $('.conversation-heading__name', heading);
+      if (name) name.textContent = title || conversation.title || topic.p2pPeerDesc?.()?.public?.fn || 'Пользователь';
+      heading.hidden = false;
+    }
+    feed.replaceChildren();
+    messages.forEach((message) => renderTinodeMessage(message, topic, feed));
     feed.scrollTop = feed.scrollHeight;
-    const unread = history.filter((message) => message.receiver_id === loadedUser?.user_id && !message.read_at).map((message) => message.id);
-    if (unread.length) await markMessagesRead(unread).catch(() => {});
+    await markMessagesRead(topic);
   } catch (error) {
     feed.replaceChildren(emptyState(`Не удалось загрузить историю: ${error.message}`));
   }
@@ -3344,15 +3475,23 @@ function bindMessages() {
     event.preventDefault();
     const input = $('textarea, input[name="text"]', form);
     const text = input?.value.trim();
-    if (!text) return;
+    const fileInput = $('#message-attachment');
+    const file = fileInput?.files?.[0] || null;
+    if (!text && !file) return;
+    const button = $('button[type="submit"]', form);
+    if (button) button.disabled = true;
     try {
-      const result = await sendMessage(form.dataset.participantId, text);
+      const topic = await getConversation(form.dataset.participantId);
+      await sendMessage(topic.topic, text || '', file);
       input.value = '';
-      notify(result?.status === 'accepted' ? 'Сообщение отправлено.' : 'Сообщение принято.');
-      const conversation = asItems(await getConversations()).find((item) => item.id === listingIdFromHash());
-      if (conversation) await showConversation(conversation, $('#conversation-list'), $('#message-feed'), form);
+      if (fileInput) fileInput.value = '';
+      const attach = $('#message-attach');
+      if (attach) attach.textContent = 'Прикрепить';
+      await loadMessages();
     } catch (error) {
       notify(error.message, 'error');
+    } finally {
+      if (button) button.disabled = false;
     }
   });
 }
@@ -3696,10 +3835,18 @@ async function start() {
       return;
     }
     loadedUser = user;
+    if (page !== 'messages.html') {
+      void provisionTinodeAccount().catch((error) => console.warn('Tinode provisioning will retry on next page load:', error.message));
+    }
   }
 
   bindGlobalUi();
   await initializeNotificationCenter();
+  const activeUser = loadedUser || await resolveCurrentUser().catch(() => null);
+  if (activeUser) {
+    loadedUser = activeUser;
+    void provisionTinodeAccount().catch((error) => console.warn('Tinode provisioning will retry on a later visit:', error.message));
+  }
   registerAuthForms();
   await applyModeratorCatalogNavigation();
   bindCatalog();

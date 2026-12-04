@@ -22,5 +22,10 @@ async def resolve_user_identity(user_id: UUID, request: Request, session: AsyncS
     user = await session.scalar(select(User).where(User.user_id == user_id))
     if user is None:
         raise HTTPException(status_code=404, detail="User not found")
-    return {"user_id": str(user.user_id), "legacy_user_id": user.id}
+    return {
+        "user_id": str(user.user_id),
+        "legacy_user_id": user.id,
+        "first_name": user.first_name,
+        "last_name": user.last_name,
+    }
 

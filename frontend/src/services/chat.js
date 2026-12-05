@@ -12,7 +12,9 @@ let loadingMeSubscriptions = false;
 let conversationMetadataLoads = 0;
 let reconnectPromise = null;
 const activeTopics = new Map();
+const conversationHandlersByTopic = new WeakMap();
 const identitiesByUid = new Map();
+const peerReadSequences = new Map();
 const INITIAL_MESSAGE_LIMIT = 30;
 const MESSAGE_PAGE_SIZE = 30;
 const MAX_ATTACHMENT_BYTES = 8 * 1024 * 1024;
@@ -287,16 +289,29 @@ export async function getConversation(peerUid, handlers = {}) {
     tinodeUid = resolvedPeer || peerUid;
   }
   const topic = tinode.getTopic(tinodeUid);
-  const previousOnData = topic.onData;
-  topic.onData = (message) => {
-    // Other UI owners (e.g. the global navigation badge) may also subscribe
-    // to the same cached Tinode topic. Preserve their listener on every open.
-    if (typeof previousOnData === 'function') previousOnData.call(topic, message, topic);
-    handlers.onData?.(message, topic);
-  };
-  topic.onMetaDesc = (message) => handlers.onMetaDesc?.(message, topic);
-  topic.onInfo = (info) => handlers.onInfo?.(info, topic);
-  topic.onMetaSub = (subscription) => handlers.onMetaSub?.(subscription, topic);
+  let topicHandlers = conversationHandlersByTopic.get(topic);
+  if (!topicHandlers) {
+    topicHandlers = { current: handlers, previousOnData: topic.onData };
+    topicHandlers.onData = (message) => {
+      // Other UI owners (e.g. the global navigation badge) may also subscribe
+      // to this cached topic. Keep their callback, but install our dispatcher
+      // only once so repeated opens don't stack stale handlers and duplicate
+      // render side effects.
+      if (typeof topicHandlers.previousOnData === 'function') {
+        topicHandlers.previousOnData.call(topic, message, topic);
+      }
+      topicHandlers.current.onData?.(message, topic);
+    };
+    topicHandlers.onMetaDesc = (message) => topicHandlers.current.onMetaDesc?.(message, topic);
+    topicHandlers.onInfo = (info) => topicHandlers.current.onInfo?.(info, topic);
+    topicHandlers.onMetaSub = (subscription) => topicHandlers.current.onMetaSub?.(subscription, topic);
+    conversationHandlersByTopic.set(topic, topicHandlers);
+  }
+  topicHandlers.current = handlers;
+  topic.onData = topicHandlers.onData;
+  topic.onMetaDesc = topicHandlers.onMetaDesc;
+  topic.onInfo = topicHandlers.onInfo;
+  topic.onMetaSub = topicHandlers.onMetaSub;
   // Subscribing may synchronously update the `me` topic's contact list. Suppress
   // that local update while opening metadata so it cannot recursively refresh
   // conversations and hammer the identity endpoint.
@@ -339,26 +354,48 @@ export async function loadEarlierMessages(topic, beforeSeq, limit = MESSAGE_PAGE
 export function getPeerReadSequence(topic) {
   if (!topic) return 0;
   const peerUid = peerUidForTopic(topic, currentUserId);
-  const peerDescription = topic.p2pPeerDesc?.();
-  const subscriptions = [];
-  topic.subscribers?.((subscription, uid) => {
-    if (uid !== currentUserId && subscription?.user !== currentUserId) {
-      subscriptions.push({ uid, subscription });
-    }
-  });
+  const eventReadState = peerReadSequences.get(topic.name);
+  const eventReadSequence = eventReadState
+    && (!peerUid || eventReadState.peerUid === peerUid)
+    ? eventReadState.read
+    : 0;
+  // Do not read topic.p2pPeerDesc().read or the live subscriber object here:
+  // Tinode mutates those objects for locally synthesized `_noForwarding`
+  // read events when this client views incoming messages. They are not a
+  // receipt from the peer. Only retain server subscription metadata received
+  // via onMetaSub and actual remote `info/read` events.
+  return eventReadSequence;
+}
 
-  // Tinode's P2P metadata can be indexed by the peer UID or by the canonical
-  // P2P topic name, depending on which SDK path populated the topic cache.
-  // Prefer an explicit peer match, then its P2P descriptor, then the only
-  // non-self subscription on a one-to-one topic.
-  const matchingSubscription = subscriptions.find(({ uid, subscription }) =>
-    uid === peerUid || subscription?.user === peerUid,
-  )?.subscription;
-  const fallbackSubscription = subscriptions.length === 1 ? subscriptions[0].subscription : null;
-  const readSequences = [matchingSubscription?.read, peerDescription?.read, fallbackSubscription?.read]
-    .map(Number)
-    .filter((sequence) => Number.isFinite(sequence) && sequence > 0);
-  return readSequences.length ? Math.max(...readSequences) : 0;
+export function updatePeerReadSequenceFromSubscription(topic, subscription) {
+  if (!topic || !subscription || typeof subscription.user !== 'string') return false;
+  const peerUid = peerUidForTopic(topic, getCurrentTinodeUserId());
+  const sequence = Number(subscription.read);
+  if (!peerUid || subscription.user !== peerUid || !Number.isSafeInteger(sequence) || sequence <= 0) return false;
+
+  const previous = peerReadSequences.get(topic.name);
+  if (previous?.peerUid === peerUid && previous.read >= sequence) return false;
+  peerReadSequences.set(topic.name, { peerUid, read: sequence });
+  return true;
+}
+
+export function updatePeerReadSequence(topic, info) {
+  // The bundled Tinode SDK synthesizes a local `read` info after every
+  // incoming peer message (_noForwarding: true). That describes this client's
+  // read of the peer's message, not the peer's read of our outgoing messages.
+  if (!topic || info?.what !== 'read' || info._noForwarding) return false;
+  const peerUid = peerUidForTopic(topic, getCurrentTinodeUserId());
+  const sequence = Number(info.seq);
+  // A receipt is authoritative only when it comes from the UID encoded in the
+  // P2P topic/peer descriptor, never from this client's own UID.
+  const isPeer = Boolean(info.from && info.from !== getCurrentTinodeUserId()
+    && info.from === peerUid);
+  if (!isPeer || !Number.isSafeInteger(sequence) || sequence <= 0) return false;
+
+  const previous = peerReadSequences.get(topic.name);
+  if (previous?.peerUid === info.from && previous.read >= sequence) return false;
+  peerReadSequences.set(topic.name, { peerUid: info.from, read: sequence });
+  return true;
 }
 
 export function isMessageReadByPeer(topic, messageSeq) {

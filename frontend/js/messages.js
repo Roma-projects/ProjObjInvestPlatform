@@ -10,6 +10,8 @@ import {
   deactivateConversation,
   getPeerReadSequence,
   isMessageReadByPeer,
+  updatePeerReadSequence,
+  updatePeerReadSequenceFromSubscription,
   loadEarlierMessages,
   markMessagesRead,
   sendMessage,
@@ -25,6 +27,10 @@ let activeFilter = 'all';
 let conversationRequestId = 0;
 let hasEarlierMessages = false;
 let loadingEarlierMessages = false;
+let stopFollowingLatest = null;
+let isFollowingLatest = false;
+const chatDiagnosticsEnabled = new URLSearchParams(location.search).has('chat-debug')
+  || localStorage.getItem('mieroChatDiagnostics') === '1';
 const MAX_ATTACHMENT_BYTES = 8 * 1024 * 1024;
 const ALLOWED_ATTACHMENT_TYPES = new Set(['image/jpeg', 'image/png', 'image/gif', 'image/webp', 'application/pdf', 'text/plain']);
 const ALLOWED_ATTACHMENT_EXTENSIONS = /\.(?:jpe?g|png|gif|webp|pdf|txt)$/i;
@@ -46,6 +52,16 @@ function messageText(content) {
     if (Array.isArray(value.blocks)) return value.blocks.map((block) => block?.text || '').join('\n');
   }
   return '';
+}
+
+function traceTinodeEvent(event, details) {
+  if (!chatDiagnosticsEnabled) return;
+  const entry = { event, ...details, capturedAt: new Date().toISOString() };
+  const events = window.__mieroChatDiagnostics || [];
+  events.push(entry);
+  if (events.length > 200) events.splice(0, events.length - 200);
+  window.__mieroChatDiagnostics = events;
+  console.info(`[MieroV][Tinode ${event}]`, entry);
 }
 
 function profileUrl(conversation) {
@@ -157,6 +173,42 @@ function formatConversationTime(value) {
   return date.toLocaleDateString('ru-RU', { day: '2-digit', month: '2-digit' });
 }
 
+function isAtBottom(feed, threshold = 100) {
+  return feed.scrollHeight - feed.scrollTop - feed.clientHeight <= threshold;
+}
+
+function followLatestWhileContentLoads(feed) {
+  let active = true;
+  let positionedAtLatest = false;
+  isFollowingLatest = true;
+  const scrollToEnd = () => {
+    if (!active) return;
+    feed.scrollTop = feed.scrollHeight;
+    positionedAtLatest = true;
+  };
+  const resizeObserver = typeof ResizeObserver === 'function'
+    ? new ResizeObserver(scrollToEnd)
+    : null;
+  resizeObserver?.observe(feed);
+  const handleScroll = () => {
+    if (positionedAtLatest && feed.scrollHeight - feed.scrollTop - feed.clientHeight > 120) {
+      stop();
+    } else {
+      isFollowingLatest = true;
+    }
+  };
+  const stop = () => {
+    if (!active) return;
+    active = false;
+    isFollowingLatest = false;
+    resizeObserver?.disconnect();
+    feed.removeEventListener('scroll', handleScroll);
+  };
+  feed.addEventListener('scroll', handleScroll, { passive: true });
+  requestAnimationFrame(scrollToEnd);
+  return stop;
+}
+
 function insertMessageBySequence(feed, element, sequence) {
   if (!Number.isFinite(sequence) || sequence <= 0) {
     feed.append(element);
@@ -169,6 +221,86 @@ function insertMessageBySequence(feed, element, sequence) {
   });
   if (nextMessage) feed.insertBefore(element, nextMessage);
   else feed.append(element);
+}
+
+function ensureOwnReadReceipt(element, topic, sequence) {
+  element.classList.add('message-bubble--own');
+  let check = $('.message-check-icon', element);
+  if (!check) {
+    const meta = $('.message-meta', element);
+    if (!meta) return;
+    check = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+    check.setAttribute('viewBox', '0 0 18 12');
+    check.setAttribute('aria-hidden', 'true');
+    check.classList.add('message-check-icon');
+    const firstTick = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+    firstTick.setAttribute('d', 'M1 6 3.5 8.5 7.5 4');
+    check.append(firstTick);
+    meta.append(check);
+  }
+  const read = isMessageReadByPeer(topic, sequence);
+  check.classList.toggle('message-read', read);
+  check.setAttribute('aria-label', read ? 'Прочитано' : 'Отправлено');
+  const secondTick = check.querySelector('[data-second-tick]');
+  if (read && !secondTick) {
+    const path = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+    path.dataset.secondTick = 'true';
+    path.setAttribute('d', 'M11 6 13.5 8.5 17.5 4');
+    check.append(path);
+  } else if (!read) {
+    secondTick?.remove();
+  }
+}
+
+function confirmPendingMessage(feed, pending, sequence, timestamp, topic) {
+  if (!pending || !Number.isSafeInteger(sequence) || sequence <= 0) return false;
+  const duplicate = $$('.message-bubble', feed).find((item) => (
+    item !== pending && Number(item.dataset.seq) === sequence
+  ));
+  if (duplicate) {
+    // Tinode's publish ACK routes the server echo through onData before the
+    // send promise resolves. Keep that authoritative echo, not a second bubble.
+    duplicate.classList.remove('message-bubble--pending', 'message-bubble--failed');
+    duplicate._tinodeMessage = {
+      ...(duplicate._tinodeMessage || pending._tinodeMessage),
+      seq: sequence,
+      ts: timestamp,
+    };
+    const pendingPreview = $('.message-bubble__attachment--local', pending);
+    const duplicateImage = $('.message-bubble__attachment', duplicate);
+    if (pendingPreview && duplicateImage) {
+      URL.revokeObjectURL(pending._localPreviewUrl || pendingPreview.src);
+    } else if (pendingPreview && !duplicateImage) {
+      pendingPreview.classList.remove('message-bubble__attachment--local');
+      duplicate.insertBefore(pendingPreview, $('.message-meta', duplicate));
+      duplicate._localPreviewUrl = pending._localPreviewUrl;
+    }
+    ensureOwnReadReceipt(duplicate, topic, sequence);
+    pending.remove();
+    insertMessageBySequence(feed, duplicate, sequence);
+    return true;
+  }
+
+  pending.dataset.seq = String(sequence);
+  pending._tinodeMessage = { ...pending._tinodeMessage, seq: sequence, ts: timestamp };
+  pending.classList.remove('message-bubble--pending', 'message-bubble--failed');
+  const time = $('time', pending);
+  if (time) {
+    time.dateTime = timestamp instanceof Date ? timestamp.toISOString() : String(timestamp || '');
+    time.textContent = formatMessageTime(timestamp);
+  }
+  ensureOwnReadReceipt(pending, topic, sequence);
+  insertMessageBySequence(feed, pending, sequence);
+  return true;
+}
+
+function matchOwnPendingMessage(feed, message) {
+  if (!isMessageFromCurrentUser(message)) return null;
+  const pendingMessages = $$('.message-bubble--pending', feed)
+    .filter((element) => element._tinodeMessage?.from === getCurrentTinodeUserId());
+  return pendingMessages.find((element) => (
+    messageText(element._tinodeMessage.content) === messageText(message.content)
+  )) || (pendingMessages.length === 1 ? pendingMessages[0] : null);
 }
 
 function renderMessage(message) {
@@ -184,31 +316,76 @@ function renderMessage(message) {
   ))) return;
   const pendingElement = !isPending
     ? $$('.message-bubble--pending', feed).find((item) => item._tinodeMessage === message)
+      || matchOwnPendingMessage(feed, message)
     : null;
   if (pendingElement) {
     pendingElement.dataset.seq = sequence;
-    pendingElement.classList.remove('message-bubble--pending');
-    const time = $('time', pendingElement);
-    time.dateTime = message.ts instanceof Date ? message.ts.toISOString() : String(message.ts || '');
-    time.textContent = formatMessageTime(message.ts);
-    insertMessageBySequence(feed, pendingElement, Number(message.seq));
+    confirmPendingMessage(feed, pendingElement, Number(message.seq), message.ts, selectedTopic);
     refreshOwnReadReceipts(selectedTopic);
     return;
   }
   if (!isPending && Number.isFinite(Number(message.seq)) && Number(message.seq) > 0) {
-    const pendingMatch = $$('.message-bubble--pending', feed).find((item) => {
-      const draft = item._tinodeMessage;
-      return draft
-        && draft.from === getCurrentTinodeUserId()
-        && (!message.from || draft.from === message.from)
-        && messageText(draft.content) === messageText(message.content);
-    });
+    const pendingMatch = matchOwnPendingMessage(feed, message);
     if (pendingMatch) {
-      pendingMatch.dataset.seq = sequence;
-      const pendingTime = $('time', pendingMatch);
-      pendingTime.dateTime = message.ts instanceof Date ? message.ts.toISOString() : String(message.ts || '');
-      pendingTime.textContent = formatMessageTime(message.ts);
-      insertMessageBySequence(feed, pendingMatch, Number(message.seq));
+      const preview = $('.message-bubble__attachment--local', pendingMatch);
+      const paragraph = $('p', pendingMatch);
+      if (paragraph) paragraph.textContent = messageText(message.content);
+      if (preview) {
+        preview.alt = message.content?.ent?.find((entity) => entity?.tp === 'EX')?.data?.name
+          || 'Вложенное изображение';
+      }
+      $$('.message-bubble__attachment:not(.message-bubble__attachment--local), .message-bubble__file', pendingMatch)
+        .forEach((node) => node.remove());
+      let previewUsed = false;
+      for (const entity of message.content?.ent || []) {
+        if (entity?.tp !== 'EX' || !entity.data?.ref) continue;
+        const ref = entity.data.ref;
+        if (String(entity.data.mime || '').startsWith('image/')) {
+          const image = preview && !previewUsed ? preview : document.createElement('img');
+          previewUsed = true;
+          image.className = 'message-bubble__attachment';
+          image.alt = entity.data.name || 'Вложенное изображение';
+          image.decoding = 'async';
+          if (!image.isConnected) pendingMatch.insertBefore(image, $('.message-meta', pendingMatch));
+          image.addEventListener('load', () => {
+            if (previewUsed && pendingMatch._localPreviewUrl && image.src !== pendingMatch._localPreviewUrl) {
+              URL.revokeObjectURL(pendingMatch._localPreviewUrl);
+              delete pendingMatch._localPreviewUrl;
+            }
+            if (isFollowingLatest) feed.scrollTop = feed.scrollHeight;
+          }, { once: true });
+          void downloadAttachment(ref).then((url) => { image.src = url; }).catch(() => {
+            image.alt = 'Не удалось загрузить вложенное изображение';
+          });
+          continue;
+        }
+        {
+          const link = document.createElement('a');
+          link.className = 'message-bubble__file';
+          link.textContent = entity.data.name || 'Открыть файл';
+          link.href = '#';
+          link.addEventListener('click', async (event) => {
+            event.preventDefault();
+            try {
+              const url = await downloadAttachment(ref);
+              const opened = window.open(url, '_blank', 'noopener,noreferrer');
+              if (!opened) location.href = url;
+            } catch (error) {
+              show(error.message, 'error');
+            }
+          });
+          pendingMatch.insertBefore(link, $('.message-meta', pendingMatch));
+        }
+      }
+      if (preview && !previewUsed) {
+        URL.revokeObjectURL(pendingMatch._localPreviewUrl || preview.src);
+        delete pendingMatch._localPreviewUrl;
+        preview.remove();
+      }
+      if (previewUsed) {
+        preview?.classList.remove('message-bubble__attachment--local');
+      }
+      confirmPendingMessage(feed, pendingMatch, Number(message.seq), message.ts, selectedTopic);
       refreshOwnReadReceipts(selectedTopic);
       return;
     }
@@ -220,6 +397,13 @@ function renderMessage(message) {
   if (sequence && !isPending && $$('.message-bubble', feed).some((item) => item.dataset.seq === sequence)) {
     // Tinode can report a cached message and the same sequence again while
     // completing metadata synchronization; each server sequence is one bubble.
+    const duplicate = $$('.message-bubble', feed).find((item) => item.dataset.seq === sequence);
+    if (isMessageFromCurrentUser(message) && !duplicate.classList.contains('message-bubble--own')) {
+      duplicate.classList.add('message-bubble--own');
+      duplicate._tinodeMessage = message;
+      ensureOwnReadReceipt(duplicate, selectedTopic, Number(message.seq));
+      duplicate.classList.remove('message-bubble--pending', 'message-bubble--failed');
+    }
     refreshOwnReadReceipts(selectedTopic);
     return;
   }
@@ -237,6 +421,18 @@ function renderMessage(message) {
   const paragraph = document.createElement('p');
   paragraph.textContent = messageText(message.content);
   element.append(paragraph);
+  if (isPending && message._attachmentPreviewUrl) {
+    const image = document.createElement('img');
+    image.className = 'message-bubble__attachment message-bubble__attachment--local';
+    image.alt = 'Предварительный просмотр вложения';
+    image.decoding = 'async';
+    image.src = message._attachmentPreviewUrl;
+    element._localPreviewUrl = message._attachmentPreviewUrl;
+    image.addEventListener('load', () => {
+      if (isFollowingLatest) feed.scrollTop = feed.scrollHeight;
+    }, { once: true });
+    element.append(image);
+  }
   for (const entity of message.content?.ent || []) {
     if (entity?.tp !== 'EX' || !entity.data?.ref) continue;
     const ref = entity.data.ref;
@@ -244,7 +440,10 @@ function renderMessage(message) {
       const image = document.createElement('img');
       image.className = 'message-bubble__attachment';
       image.alt = entity.data.name || 'Вложенное изображение';
-      image.loading = 'lazy';
+      image.decoding = 'async';
+      image.addEventListener('load', () => {
+        if (isFollowingLatest) feed.scrollTop = feed.scrollHeight;
+      }, { once: true });
       void downloadAttachment(ref).then((url) => { image.src = url; }).catch(() => {
         image.alt = 'Не удалось загрузить вложенное изображение';
       });
@@ -302,7 +501,10 @@ function renderMessage(message) {
 }
 
 function scrollToLatest(feed) {
-  requestAnimationFrame(() => { feed.scrollTop = feed.scrollHeight; });
+  requestAnimationFrame(() => {
+    feed.scrollTop = feed.scrollHeight;
+    requestAnimationFrame(() => { feed.scrollTop = feed.scrollHeight; });
+  });
 }
 
 async function loadEarlierHistory(feed, topic) {
@@ -318,9 +520,10 @@ async function loadEarlierHistory(feed, topic) {
     hasEarlierMessages = result.hasEarlier;
     const previousTopic = selectedTopic;
     selectedTopic = topic;
+    const previousHeight = feed.scrollHeight;
     result.messages.forEach(renderMessage);
     selectedTopic = previousTopic;
-    if (feed.scrollHeight > oldHeight) feed.scrollTop = oldTop + feed.scrollHeight - oldHeight;
+    if (feed.scrollHeight > previousHeight) feed.scrollTop = oldTop + feed.scrollHeight - oldHeight;
   } catch (error) {
     show(`Не удалось загрузить предыдущие сообщения: ${error.message}`, 'error');
   } finally {
@@ -354,6 +557,10 @@ function refreshOwnReadReceipts(topic) {
 async function openConversation(conversation) {
   selectedConversation = conversation;
   const requestId = ++conversationRequestId;
+  stopFollowingLatest?.();
+  stopFollowingLatest = null;
+  stopFollowingLatest?.();
+  stopFollowingLatest = null;
   let openingTopic = null;
   let conversationReady = false;
   renderConversations();
@@ -377,6 +584,16 @@ async function openConversation(conversation) {
     const result = await getConversation(conversation.tinode_uid || conversation.tinode_topic || conversation.participant_id, {
       onData: (message, topic) => {
         openingTopic = topic;
+        if (message) {
+          traceTinodeEvent('data', {
+            topic: topic?.name || null,
+            ownUid: getCurrentTinodeUserId() || null,
+            from: message.from || null,
+            seq: Number(message.seq) || null,
+            own: isMessageFromCurrentUser(message),
+            hasAttachment: Boolean(message.content?.ent?.some((entity) => entity?.tp === 'EX')),
+          });
+        }
         if (requestId !== conversationRequestId || !conversationReady) return;
         if (!message) {
           const messages = [];
@@ -402,9 +619,45 @@ async function openConversation(conversation) {
         refreshOwnReadReceipts(topic);
       },
       onInfo: (info, topic) => {
+        const accepted = info.what === 'read' ? updatePeerReadSequence(topic, info) : false;
+        if (info.what === 'read' || info.what === 'recv') {
+          const subscriptions = [];
+          topic?.subscribers?.((subscription, uid) => {
+            subscriptions.push({
+              uid: uid ?? null,
+              user: subscription?.user ?? null,
+              read: Number(subscription?.read) || 0,
+              recv: Number(subscription?.recv) || 0,
+            });
+          });
+          traceTinodeEvent('info', {
+            topic: topic?.name || null,
+            ownUid: getCurrentTinodeUserId() || null,
+            peerUid: topic?.p2pPeerDesc?.()?.user || null,
+            what: info.what,
+            from: info.from || null,
+            seq: Number(info.seq) || null,
+            localEcho: Boolean(info._noForwarding),
+            readAccepted: accepted,
+            peerReadSeq: getPeerReadSequence(topic),
+            subscriptions,
+          });
+        }
         if (info.what === 'read' || info.what === 'recv') refreshOwnReadReceipts(topic);
       },
-      onMetaSub: (_sub, topic) => refreshOwnReadReceipts(topic),
+      onMetaSub: (subscription, topic) => {
+        const accepted = updatePeerReadSequenceFromSubscription(topic, subscription);
+        if (accepted) {
+          traceTinodeEvent('subscription-read', {
+            topic: topic?.name || null,
+            ownUid: getCurrentTinodeUserId() || null,
+            peerUid: subscription.user,
+            seq: Number(subscription.read),
+            peerReadSeq: getPeerReadSequence(topic),
+          });
+        }
+        refreshOwnReadReceipts(topic);
+      },
     });
     if (requestId !== conversationRequestId) {
       deactivateConversation(result.topic);
@@ -427,10 +680,11 @@ async function openConversation(conversation) {
     feed.replaceChildren();
     result.messages.forEach(renderMessage);
     if (!result.messages.length) empty(feed, 'Напишите первое сообщение.');
+    stopFollowingLatest = followLatestWhileContentLoads(feed);
     scrollToLatest(feed);
     feed.onscroll = () => {
       void loadEarlierHistory(feed, result.topic);
-      const atBottom = feed.scrollHeight - feed.scrollTop - feed.clientHeight < 80;
+      const atBottom = isAtBottom(feed, 80);
       if (atBottom && document.visibilityState === 'visible') {
         void markMessagesRead(result.topic);
         conversation.unread_count = 0;
@@ -537,6 +791,12 @@ async function start() {
   const attachmentName = $('.message-attachment-preview__name');
   const attachmentSize = $('.message-attachment-preview__size');
   const clearAttachment = () => {
+    const previousPreview = fileInput?._previewUrl;
+    if (previousPreview) URL.revokeObjectURL(previousPreview);
+    if (fileInput) delete fileInput._previewUrl;
+    const previewImage = $('#message-attachment-preview img');
+    if (previewImage) previewImage.removeAttribute('src');
+    attachmentPreview?.classList.remove('is-loaded');
     if (fileInput) fileInput.value = '';
     if (attachmentPreview) attachmentPreview.hidden = true;
     if (attachmentName) attachmentName.textContent = '';
@@ -568,6 +828,17 @@ async function start() {
     if (attachmentName) attachmentName.textContent = file.name;
     if (attachmentSize) attachmentSize.textContent = formatFileSize(file.size);
     if (attachmentPreview) attachmentPreview.hidden = false;
+    if (fileInput && (file.type.startsWith('image/') || /\.(?:jpe?g|png|gif|webp)$/i.test(file.name))) {
+      if (fileInput._previewUrl) URL.revokeObjectURL(fileInput._previewUrl);
+      fileInput._previewUrl = URL.createObjectURL(file);
+      const previewImage = $('img', attachmentPreview);
+      if (previewImage) previewImage.src = fileInput._previewUrl;
+      previewImage?.addEventListener('load', () => {
+        attachmentPreview.classList.add('is-loaded');
+      }, { once: true });
+    } else if (fileInput) {
+      delete fileInput._previewUrl;
+    }
     if (attachButton) {
       attachButton.setAttribute('aria-label', `Изменить вложение: ${file.name}`);
       attachButton.title = file.name;
@@ -587,18 +858,46 @@ async function start() {
     }
     const submit = $('button[type="submit"]', event.currentTarget);
     submit.disabled = true;
+    const attachmentPreviewUrl = fileInput?._previewUrl || null;
+    const localPreviewUrl = attachmentPreviewUrl || (file && (
+      file.type.startsWith('image/') || /\.(?:jpe?g|png|gif|webp)$/i.test(file.name)
+    ) ? URL.createObjectURL(file) : null);
     const pendingMessage = {
       seq: 0x7fffffff + (Date.now() % 1000000),
       from: getCurrentTinodeUserId(),
       ts: new Date(),
       content: text || file?.name || '',
+      _attachmentPreviewUrl: localPreviewUrl,
     };
+    if (fileInput && fileInput._previewUrl === localPreviewUrl) delete fileInput._previewUrl;
     renderMessage(pendingMessage);
     try {
       const response = await sendMessage(selectedTopic, text, file, selectedConversation?.participant_id);
       const confirmedSequence = Number(response.params?.seq || response.seq);
+      traceTinodeEvent('publish-ack', {
+        topic: selectedTopic?.name || null,
+        ownUid: getCurrentTinodeUserId() || null,
+        from: response.from || null,
+        seq: Number.isSafeInteger(confirmedSequence) ? confirmedSequence : null,
+        hasAttachment: Boolean(file),
+      });
       if (Number.isSafeInteger(confirmedSequence) && confirmedSequence > 0) {
-        renderMessage({ ...pendingMessage, seq: confirmedSequence, ts: response.ts || pendingMessage.ts });
+        const pending = $$('.message-bubble', $('#message-feed'))
+          .find((item) => item._tinodeMessage === pendingMessage
+            || (item._tinodeMessage?.from === pendingMessage.from
+              && Number(item._tinodeMessage?.seq) === confirmedSequence))
+          || (pendingMessage.from === getCurrentTinodeUserId()
+            ? $$('.message-bubble--pending', $('#message-feed'))
+              .find((item) => item._tinodeMessage?.from === pendingMessage.from)
+            : null);
+        confirmPendingMessage(
+          $('#message-feed'),
+          pending,
+          confirmedSequence,
+          response.ts || pendingMessage.ts,
+          selectedTopic,
+        );
+        refreshOwnReadReceipts(selectedTopic);
       }
       input.value = '';
       clearAttachment();
@@ -608,6 +907,10 @@ async function start() {
       if (pending && !error.deliveryUnknown && !error.deliveryConfirmed) {
         pending.classList.add('message-bubble--failed');
         pending.classList.remove('message-bubble--pending');
+        if (pending._localPreviewUrl) {
+          URL.revokeObjectURL(pending._localPreviewUrl);
+          delete pending._localPreviewUrl;
+        }
       }
       if (error.deliveryConfirmed) {
         input.value = '';

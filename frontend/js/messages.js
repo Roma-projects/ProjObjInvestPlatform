@@ -303,6 +303,20 @@ function matchOwnPendingMessage(feed, message) {
   )) || (pendingMessages.length === 1 ? pendingMessages[0] : null);
 }
 
+function matchUnattributedPendingMessage(feed, message) {
+  if (message?.from || !Number.isSafeInteger(Number(message?.seq)) || Number(message.seq) <= 0) return null;
+  const ownUid = getCurrentTinodeUserId();
+  if (!ownUid) return null;
+  const text = messageText(message.content);
+  const matches = $$('.message-bubble--pending', feed).filter((element) => (
+    element._tinodeMessage?.from === ownUid
+    && messageText(element._tinodeMessage.content) === text
+  ));
+  // A noecho publish ACK has no sender UID. Reconcile only when its server
+  // sequence and content identify exactly one pending message in this topic.
+  return matches.length === 1 ? matches[0] : null;
+}
+
 function renderMessage(message) {
   if (!message || !selectedTopic) return;
   const feed = $('#message-feed');
@@ -317,8 +331,16 @@ function renderMessage(message) {
   const pendingElement = !isPending
     ? $$('.message-bubble--pending', feed).find((item) => item._tinodeMessage === message)
       || matchOwnPendingMessage(feed, message)
+      || matchUnattributedPendingMessage(feed, message)
     : null;
   if (pendingElement) {
+    traceTinodeEvent('publish-echo-reconciled', {
+      topic: selectedTopic?.name || null,
+      ownUid: getCurrentTinodeUserId() || null,
+      from: message.from || null,
+      seq: Number(message.seq) || null,
+      unattributed: !message.from,
+    });
     pendingElement.dataset.seq = sequence;
     confirmPendingMessage(feed, pendingElement, Number(message.seq), message.ts, selectedTopic);
     refreshOwnReadReceipts(selectedTopic);
@@ -410,7 +432,10 @@ function renderMessage(message) {
   const placeholder = $('.chat-empty', feed);
   placeholder?.remove();
   const element = document.createElement('article');
-  const isOwn = isMessageFromCurrentUser(message);
+  // Optimistic messages are authored by the current session even if Tinode's
+  // UID has not populated yet; don't make the immediate sent check depend on
+  // resolving that UID a second time in the renderer.
+  const isOwn = Boolean(message._optimisticOwn || isMessageFromCurrentUser(message));
   element.className = `message-bubble${isOwn ? ' message-bubble--own' : ''}`;
   if (isPending) {
     element.classList.add('message-bubble--pending');
@@ -543,6 +568,13 @@ function refreshOwnReadReceipts(topic) {
     if (!check) return;
     check.classList.toggle('message-read', read);
     check.setAttribute('aria-label', read ? 'Прочитано' : 'Отправлено');
+    let firstTick = check.querySelector('path:not([data-second-tick])');
+    if (!firstTick) {
+      firstTick = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+      check.prepend(firstTick);
+    }
+    firstTick.removeAttribute('data-single-tick');
+    firstTick.setAttribute('d', 'M1 6 3.5 8.5 7.5 4');
     const secondTick = check.querySelector('[data-second-tick]');
     if (read && !secondTick) {
       const path = document.createElementNS('http://www.w3.org/2000/svg', 'path');
@@ -550,15 +582,12 @@ function refreshOwnReadReceipts(topic) {
       path.setAttribute('d', 'M11 6 13.5 8.5 17.5 4');
       check.append(path);
     } else if (!read) secondTick?.remove();
-    check.querySelector('[data-single-tick]')?.remove();
   });
 }
 
 async function openConversation(conversation) {
   selectedConversation = conversation;
   const requestId = ++conversationRequestId;
-  stopFollowingLatest?.();
-  stopFollowingLatest = null;
   stopFollowingLatest?.();
   stopFollowingLatest = null;
   let openingTopic = null;
@@ -569,6 +598,18 @@ async function openConversation(conversation) {
   const name = $('.conversation-heading__name', heading);
   const avatar = $('#conversation-avatar');
   const profileLink = $('#conversation-profile-link');
+  const profileDetailsLink = $('#conversation-profile-details');
+  [profileLink, profileDetailsLink].forEach((link) => {
+    if (!link || link.dataset.profileNavigationBound === 'true') return;
+    link.dataset.profileNavigationBound = 'true';
+    link.addEventListener('click', (event) => {
+      if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+      const href = link.getAttribute('href');
+      if (!href || href === '#') return;
+      event.preventDefault();
+      location.assign(href);
+    });
+  });
   deactivateConversation(selectedTopic);
   selectedTopic = null;
   if (name) name.textContent = conversation.title || 'Пользователь';
@@ -577,6 +618,10 @@ async function openConversation(conversation) {
   if (profileLink) {
     if (href) profileLink.href = href;
     profileLink.hidden = !href;
+  }
+  if (profileDetailsLink) {
+    if (href) profileDetailsLink.href = href;
+    profileDetailsLink.hidden = !href;
   }
   if (heading) heading.hidden = false;
   empty(feed, 'Загружаем переписку…');
@@ -865,44 +910,75 @@ async function start() {
     const pendingMessage = {
       seq: 0x7fffffff + (Date.now() % 1000000),
       from: getCurrentTinodeUserId(),
+      _optimisticOwn: true,
       ts: new Date(),
       content: text || file?.name || '',
       _attachmentPreviewUrl: localPreviewUrl,
     };
+    const publishTopic = selectedTopic;
+    const publishConversationId = selectedConversation?.id || null;
+    const publishRecipientId = selectedConversation?.participant_id || null;
+    const feed = $('#message-feed');
     if (fileInput && fileInput._previewUrl === localPreviewUrl) delete fileInput._previewUrl;
     renderMessage(pendingMessage);
+    traceTinodeEvent('publish-pending', {
+      topic: publishTopic?.name || null,
+      conversationId: publishConversationId,
+      ownUid: pendingMessage.from || null,
+      hasCheck: Boolean($('.message-check-icon', feed)),
+      hasAttachment: Boolean(file),
+    });
     try {
-      const response = await sendMessage(selectedTopic, text, file, selectedConversation?.participant_id);
+      const response = await sendMessage(publishTopic, text, file, publishRecipientId);
       const confirmedSequence = Number(response.params?.seq || response.seq);
+      const pending = $$('.message-bubble', feed)
+        .find((item) => item._tinodeMessage === pendingMessage);
       traceTinodeEvent('publish-ack', {
-        topic: selectedTopic?.name || null,
+        topic: publishTopic?.name || null,
+        conversationId: publishConversationId,
         ownUid: getCurrentTinodeUserId() || null,
         from: response.from || null,
         seq: Number.isSafeInteger(confirmedSequence) ? confirmedSequence : null,
+        pendingFound: Boolean(pending),
+        responseHasParams: Boolean(response.params),
+        responseKeys: Object.keys(response),
         hasAttachment: Boolean(file),
       });
       if (Number.isSafeInteger(confirmedSequence) && confirmedSequence > 0) {
-        const pending = $$('.message-bubble', $('#message-feed'))
-          .find((item) => item._tinodeMessage === pendingMessage
-            || (item._tinodeMessage?.from === pendingMessage.from
-              && Number(item._tinodeMessage?.seq) === confirmedSequence))
-          || (pendingMessage.from === getCurrentTinodeUserId()
-            ? $$('.message-bubble--pending', $('#message-feed'))
-              .find((item) => item._tinodeMessage?.from === pendingMessage.from)
-            : null);
-        confirmPendingMessage(
-          $('#message-feed'),
-          pending,
-          confirmedSequence,
-          response.ts || pendingMessage.ts,
-          selectedTopic,
-        );
-        refreshOwnReadReceipts(selectedTopic);
+        if (pending && selectedTopic === publishTopic) {
+          confirmPendingMessage(
+            feed,
+            pending,
+            confirmedSequence,
+            response.ts || pendingMessage.ts,
+            publishTopic,
+          );
+          refreshOwnReadReceipts(publishTopic);
+        } else {
+          const alreadyReconciled = $$('.message-bubble', feed).some((item) => (
+            Number(item.dataset.seq) === confirmedSequence
+          ));
+          if (!alreadyReconciled) {
+            traceTinodeEvent('publish-ack-unmatched', {
+              topic: publishTopic?.name || null,
+              conversationId: publishConversationId,
+              seq: confirmedSequence,
+              currentTopic: selectedTopic?.name || null,
+            });
+          }
+        }
+      } else {
+        traceTinodeEvent('publish-ack-without-sequence', {
+          topic: publishTopic?.name || null,
+          conversationId: publishConversationId,
+          responseKeys: Object.keys(response),
+          paramsKeys: Object.keys(response.params || {}),
+        });
       }
       input.value = '';
       clearAttachment();
     } catch (error) {
-      const pending = $$('.message-bubble--pending', $('#message-feed'))
+      const pending = $$('.message-bubble--pending', feed)
         .find((item) => item._tinodeMessage === pendingMessage);
       if (pending && !error.deliveryUnknown && !error.deliveryConfirmed) {
         pending.classList.add('message-bubble--failed');

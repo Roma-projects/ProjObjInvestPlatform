@@ -344,6 +344,28 @@
   font: 700 14px/1.3 var(--font-display);
 }
 
+.messages-page .conversation-profile-details {
+  min-width: 0;
+  color: inherit;
+  text-decoration: none;
+}
+
+.messages-page .conversation-profile-details:hover .conversation-heading__name,
+.messages-page .conversation-profile-details:focus-visible .conversation-heading__name {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.messages-page .conversation-profile-details:focus-visible,
+.messages-page .conversation-profile-link:focus-visible {
+  outline: 2px solid var(--color-primary);
+  outline-offset: 4px;
+}
+
+.messages-page .conversation-profile-details[hidden] {
+  display: none;
+}
+
 .messages-page .conversation-heading p {
   margin: 8px 0 0;
   color: var(--color-primary);

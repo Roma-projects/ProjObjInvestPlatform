@@ -59,7 +59,10 @@ async function connectTinode() {
     host: `${location.host}/tinode`,
     secure: location.protocol === 'https:',
     transport: 'ws',
-    persist: true,
+    // Conversation history is loaded from Tinode on demand. Its local IndexedDB
+    // cache can replay stale subscription/message rows and emit constraint
+    // errors during metadata sync, so keep the server as the source of truth.
+    persist: false,
   });
   tinodeClient = client;
   let initialLoginCompleted = false;
@@ -460,6 +463,16 @@ export async function sendMessage(topic, text, file = null, recipientUserId = nu
   if (!recipientId || !/^[0-9a-f-]{36}$/i.test(String(recipientId))) {
     throw new Error('Не удалось надёжно определить получателя сообщения. Обновите диалог и повторите отправку.');
   }
+  // Queue the application notification independently: it must never delay
+  // either Tinode publication or the UI's sent check.
+  const enqueueNotification = (seq) => {
+    void apiRequest(API_BASE.messaging, '/api/messages/notifications', {
+      method: 'POST',
+      body: JSON.stringify({ recipient_id: recipientId, message_id: `${topic.name}:${seq || ''}` }),
+    }).catch((error) => {
+      console.warn('Не удалось отправить системное уведомление о новом сообщении.', error);
+    });
+  };
   let content = text;
   let attachments;
   if (file) {
@@ -477,12 +490,12 @@ export async function sendMessage(topic, text, file = null, recipientUserId = nu
     attachments = [ref];
   }
   try {
-    // Keep Tinode's authoritative publish echo so cached/history messages have
-    // the server-assigned sender UID as well as the final sequence. The chat UI
-    // deduplicates the echo against the optimistic local draft by content.
+    // The optimistic bubble is finalized from this publish ACK in messages.js.
+    // Suppress Tinode's second onData echo so the sender does not render a
+    // second copy or wait on the echo before showing the sent receipt.
     const response = attachments
-      ? await topic.publishMessage(tinode.createMessage(topic.name, content, false))
-      : await topic.publish(content, false);
+      ? await topic.publishMessage(tinode.createMessage(topic.name, content, true))
+      : await topic.publish(content, true);
     // Topic.publishMessage in the installed SDK catches publish failures and
     // resolves undefined after marking its local message as failed.
     if (!response) {
@@ -491,20 +504,7 @@ export async function sendMessage(topic, text, file = null, recipientUserId = nu
       timeout.deliveryUnknown = true;
       throw timeout;
     }
-    // Tinode delivery and application notifications are separate pipelines.
-    // Notify the verified peer only after Tinode confirms the publication.
-    try {
-      await apiRequest(API_BASE.messaging, '/api/messages/notifications', {
-        method: 'POST',
-        body: JSON.stringify({ recipient_id: recipientId, message_id: `${topic.name}:${response.params?.seq || response.seq || ''}` }),
-      });
-    } catch (error) {
-      // The Tinode publish is already committed. Prevent the UI from inviting
-      // a retry that would create a duplicate message just to retry a notice.
-      error.deliveryConfirmed = true;
-      error.message = 'Сообщение доставлено, но не удалось поставить уведомление. Не отправляйте его повторно.';
-      throw error;
-    }
+    enqueueNotification(Number(response.params?.seq || response.seq));
     return response;
   } catch (error) {
     if (error?.code === 504 || error?.message === 'timeout') {

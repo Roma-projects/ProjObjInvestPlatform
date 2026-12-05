@@ -14,6 +14,7 @@ class Settings(BaseSettings):
     )
 
     database_url: str
+    rabbitmq_url: str
     auth_url: str = "http://api-gateway:8000"
     auth_internal_url: str = "http://auth-service:8000"
     tinode_url: str = "wss://tinode:6060/tinode"

@@ -6,6 +6,7 @@ import logging
 from datetime import datetime, timedelta, timezone
 import secrets
 from typing import Any
+from pymongo.errors import DuplicateKeyError
 from uuid import uuid4
 
 from motor.motor_asyncio import AsyncIOMotorClient
@@ -124,6 +125,7 @@ class NotificationService:
         payload = {
             "listing_id": event.get("listing_id"),
             "message_id": event.get("message_id"),
+            "sender_id": event.get("sender_id"),
             "status": event.get("status"),
             "reason": event.get("user_safe_reason"),
         }
@@ -134,12 +136,22 @@ class NotificationService:
             "created_at": datetime.now(timezone.utc),
             "is_read": False,
         }
+        should_push = True
         if notice["event_id"]:
-            await self.collection.update_one(
-                {"event_id": notice["event_id"]}, {"$setOnInsert": {**notice, "user_id": str(user_id)}}, upsert=True
-            )
+            try:
+                result = await self.collection.update_one(
+                    {"event_id": notice["event_id"]},
+                    {"$setOnInsert": {**notice, "user_id": str(user_id)}},
+                    upsert=True,
+                )
+            except DuplicateKeyError:
+                should_push = False
+            else:
+                should_push = result.upserted_id is not None
         else:
             await self.collection.insert_one({**notice, "user_id": str(user_id)})
+        if not should_push:
+            return
         for socket in tuple(self.connections.get(str(user_id), ())):
             try:
                 await socket.send_json({

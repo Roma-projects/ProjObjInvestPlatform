@@ -70,6 +70,7 @@ analytic-ai/tests/results.json
 analytic-ai/tests/registry_then_ai_result.json
 analytic-ai/tests/report.html
 analytic-ai/tests/report.md
+messaging-service/tests/test_message_notifications.py
 .DS_Store
 Thumbs.db
 

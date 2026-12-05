@@ -321,6 +321,7 @@ services:
       AUTH_INTERNAL_URL: http://auth-service:8000
       TINODE_API_KEY: ${TINODE_API_KEY:?Set TINODE_API_KEY in the root .env file}
       TINODE_AUTH_BRIDGE_SECRET: ${TINODE_AUTH_BRIDGE_SECRET:?Set TINODE_AUTH_BRIDGE_SECRET in the root .env file}
+      RABBITMQ_URL: ${RABBITMQ_URL_DOCKER:?Set RABBITMQ_URL_DOCKER in the root .env file}
     depends_on:
       postgres:
         condition: service_healthy

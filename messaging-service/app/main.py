@@ -5,6 +5,7 @@
 import logging
 from contextlib import asynccontextmanager
 
+import aio_pika
 from fastapi import FastAPI
 
 from app.config import get_settings
@@ -23,7 +24,13 @@ logger = logging.getLogger(settings.service_name)
 async def lifespan(_app: FastAPI):
     logger.info("Starting %s", settings.service_name)
     await init_store()
+    _app.state.rabbit_connection = await aio_pika.connect_robust(settings.rabbitmq_url)
+    channel = await _app.state.rabbit_connection.channel(publisher_confirms=True)
+    _app.state.messaging_exchange = await channel.declare_exchange(
+        "messaging", aio_pika.ExchangeType.TOPIC, durable=True,
+    )
     yield
+    await _app.state.rabbit_connection.close()
     await close_store()
     logger.info("Stopped %s", settings.service_name)
 

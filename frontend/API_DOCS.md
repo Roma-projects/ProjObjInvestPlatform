@@ -90,6 +90,7 @@
 - Диалоги и сообщения обслуживает Tinode по WSS: браузер подключается через Nginx на `/tinode/v0/channels`; TLS сертификат Tinode проверяется Nginx на внутреннем upstream.
 - Для начала нового чата UI использует `POST /api/messages/conversations` с `{ "participant_id": "<UUID продавца>" }`, затем `GET /api/messages/identity/{user_id}` для сопоставления UUID приложения с UID Tinode.
 - `GET /api/messages/tinode-config` возвращает только публичный обычный API key Tinode и требует JWT.
+- После успешной публикации Tinode клиент вызывает `POST /api/messages/notifications` с UUID получателя и ID подтверждённого сообщения. Messaging сверяет обе привязки Tinode и публикует адресное `message.new`; RabbitMQ подтверждает постановку, а Notification доставляет его WebSocket-адресату.
 - История, отправка текста, статусы доставки/прочтения и file API идут напрямую по протоколу Tinode SDK; API key не является секретом и не даёт root-доступ.
 - REST-auth Tinode проверяет переданный access JWT через API Gateway/Auth и связывает созданный UID Tinode с UUID приложения. Raw JWT не сохраняется в Messaging.
 - Вложения (JPEG/PNG/WebP/PDF/TXT и другие допустимые Tinode media MIME) ограничены 8 MiB и сохраняются в отдельный локальный Docker volume `messaging_uploads`.

@@ -430,7 +430,7 @@
   display: flex;
   align-items: center;
   justify-content: flex-end;
-  gap: 5px;
+  gap: 7px;
   font: 9px/1 var(--font-mono);
 }
 
@@ -447,9 +447,9 @@
 }
 
 .messages-page .message-check-icon {
-  width: 12px;
+  width: 18px;
   height: 12px;
-  flex: 0 0 12px;
+  flex: 0 0 18px;
   fill: none;
   stroke: currentColor;
   stroke-linecap: round;

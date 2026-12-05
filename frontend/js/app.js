@@ -139,7 +139,12 @@ function notificationDescription(item) {
 }
 
 function notificationDestination(item) {
-  if (item.type === 'message.new') return 'messages.html';
+  if (item.type === 'message.new') {
+    const peerId = item.payload?.sender_id;
+    return /^[0-9a-f-]{36}$/i.test(String(peerId || ''))
+      ? `messages.html#${encodeURIComponent(peerId)}`
+      : 'messages.html';
+  }
   if (item.payload?.listing_id) return listingUrl(item.payload.listing_id);
   return '';
 }

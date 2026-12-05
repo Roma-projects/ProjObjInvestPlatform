@@ -1,12 +1,15 @@
 """Tinode REST authentication bridge and Gateway-protected client helpers."""
 
 import base64
+import hashlib
 import hmac
+import json
 import logging
 import re
 from uuid import UUID
 
 import httpx
+import aio_pika
 from fastapi import APIRouter, HTTPException, Request, status
 from fastapi.responses import JSONResponse
 
@@ -17,6 +20,23 @@ settings = get_settings()
 router = APIRouter(prefix="/messages", tags=["messaging"])
 tinode_router = APIRouter(prefix="/tinode-auth", tags=["tinode-auth"])
 logger = logging.getLogger(__name__)
+
+
+def _p2p_topic_participants(topic_name: str) -> set[str] | None:
+    """Decode Tinode's canonical 16-byte P2P topic into its two UIDs."""
+    if not topic_name.startswith("p2p"):
+        return None
+    encoded = topic_name[3:]
+    try:
+        raw = base64.urlsafe_b64decode(encoded + "=" * (-len(encoded) % 4))
+    except (ValueError, TypeError):
+        return None
+    if len(raw) != 16:
+        return None
+    return {
+        "usr" + base64.urlsafe_b64encode(raw[offset:offset + 8]).decode("ascii").rstrip("=")
+        for offset in (0, 8)
+    }
 
 
 def _owner(request: Request) -> str:
@@ -123,6 +143,64 @@ async def get_or_create_conversation(request: Request, body: dict) -> dict:
     if owner == participant_id:
         raise HTTPException(status_code=422, detail="Cannot open a conversation with yourself")
     return {"id": str(participant_id), "participant_id": str(participant_id)}
+
+
+@router.post("/notifications", status_code=status.HTTP_202_ACCEPTED)
+async def notify_new_message(request: Request, body: dict) -> dict:
+    """Publish a notification for a confirmed Tinode message to its verified peer."""
+    owner = UUID(_owner(request))
+    try:
+        recipient_id = UUID(str(body["recipient_id"]))
+        message_id = str(body["message_id"])
+    except (KeyError, ValueError, TypeError) as exc:
+        raise HTTPException(status_code=422, detail="recipient_id and message_id are required") from exc
+    if recipient_id == owner:
+        raise HTTPException(status_code=422, detail="Cannot send a message notification to yourself")
+    if not message_id or len(message_id) > 128:
+        raise HTTPException(status_code=422, detail="Invalid message_id")
+
+    # Never trust a client-supplied recipient alone: prove both identities are
+    # linked to distinct Tinode users before issuing a notification.
+    from app.store import user_id_for_tinode_uid
+
+    owner_uid = await tinode_uid_for(owner)
+    recipient_uid = await tinode_uid_for(recipient_id)
+    if not owner_uid or not recipient_uid:
+        raise HTTPException(status_code=409, detail="Both chat participants must have active Tinode identities")
+    if await user_id_for_tinode_uid(owner_uid) != owner or await user_id_for_tinode_uid(recipient_uid) != recipient_id:
+        raise HTTPException(status_code=409, detail="Tinode identity mapping is inconsistent")
+
+    topic_name, separator, sequence = message_id.rpartition(":")
+    participants = _p2p_topic_participants(topic_name)
+    if (not separator or not sequence.isdigit() or int(sequence) <= 0
+            or (participants != {owner_uid, recipient_uid}
+                and topic_name not in {owner_uid, recipient_uid})):
+        raise HTTPException(status_code=422, detail="Message does not belong to this participant pair")
+
+    event_id = hashlib.sha256(f"{owner}:{message_id}".encode()).hexdigest()
+    notice = {
+        "event": "message.new",
+        "event_id": event_id,
+        "message_id": message_id,
+        "user_id": str(recipient_id),
+        "sender_id": str(owner),
+    }
+    exchange = request.app.state.messaging_exchange
+    try:
+        await exchange.publish(
+            aio_pika.Message(
+                json.dumps(notice).encode(),
+                content_type="application/json",
+                delivery_mode=aio_pika.DeliveryMode.PERSISTENT,
+                message_id=event_id,
+            ),
+            routing_key="message.new",
+            mandatory=True,
+        )
+    except Exception as exc:
+        logger.exception("Failed to publish recipient notification for confirmed message")
+        raise HTTPException(status_code=503, detail="Message notification could not be queued") from exc
+    return {"queued": True}
 
 
 def _auth_token(body: dict) -> str:

@@ -48,7 +48,9 @@ function messageText(content) {
 }
 
 function profileUrl(conversation) {
-  const userId = conversation?.participant_id || conversation?.id;
+  // `id` may identify a Tinode topic or a conversation; only the explicit
+  // application participant UUID is safe to use for a public profile URL.
+  const userId = conversation?.participant_id;
   return /^[0-9a-f-]{36}$/i.test(String(userId || ''))
     ? `public-profile.html?id=${encodeURIComponent(userId)}`
     : null;
@@ -100,6 +102,7 @@ function renderConversations() {
     button.type = 'button';
     button.className = `conversation-link${selectedConversation?.id === conversation.id ? ' is-active' : ''}`;
     button.dataset.participantId = String(conversation.participant_id || conversation.id || '');
+    button.setAttribute('aria-label', `Открыть чат: ${conversation.title || 'Пользователь'}`);
     const avatar = document.createElement('span');
     avatar.className = 'conversation-avatar';
     avatar.textContent = (conversation.title || 'П').slice(0, 1).toLocaleUpperCase('ru-RU');
@@ -153,16 +156,71 @@ function formatConversationTime(value) {
   return date.toLocaleDateString('ru-RU', { day: '2-digit', month: '2-digit' });
 }
 
+function insertMessageBySequence(feed, element, sequence) {
+  if (!Number.isFinite(sequence) || sequence <= 0) {
+    feed.append(element);
+    return;
+  }
+  const nextMessage = $$('.message-bubble', feed).find((item) => {
+    if (item === element) return false;
+    const itemSequence = Number(item.dataset.seq);
+    return Number.isFinite(itemSequence) && itemSequence > sequence;
+  });
+  if (nextMessage) feed.insertBefore(element, nextMessage);
+  else feed.append(element);
+}
+
 function renderMessage(message) {
   if (!message || !selectedTopic) return;
   const feed = $('#message-feed');
   if (!feed) return;
+  const sequence = String(message.seq || '');
+  const isPending = message.seq < 0 || Number(message.seq) >= 0x7fffffff;
+  const pendingElement = !isPending
+    ? $$('.message-bubble--pending', feed).find((item) => item._tinodeMessage === message)
+    : null;
+  if (pendingElement) {
+    pendingElement.dataset.seq = sequence;
+    pendingElement.classList.remove('message-bubble--pending');
+    const time = $('time', pendingElement);
+    time.dateTime = message.ts instanceof Date ? message.ts.toISOString() : String(message.ts || '');
+    time.textContent = formatMessageTime(message.ts);
+    insertMessageBySequence(feed, pendingElement, Number(message.seq));
+    refreshOwnReadReceipts(selectedTopic);
+    return;
+  }
+  if (!isPending && Number.isFinite(Number(message.seq)) && Number(message.seq) > 0) {
+    const pendingMatch = $$('.message-bubble--pending', feed).find((item) => {
+      const draft = item._tinodeMessage;
+      return draft && draft.from === message.from && draft.content === message.content;
+    });
+    if (pendingMatch) {
+      pendingMatch.dataset.seq = sequence;
+      pendingMatch.classList.remove('message-bubble--pending');
+      const pendingTime = $('time', pendingMatch);
+      pendingTime.dateTime = message.ts instanceof Date ? message.ts.toISOString() : String(message.ts || '');
+      pendingTime.textContent = formatMessageTime(message.ts);
+      insertMessageBySequence(feed, pendingMatch, Number(message.seq));
+      refreshOwnReadReceipts(selectedTopic);
+      return;
+    }
+  }
+  if (sequence && !isPending && $$('.message-bubble', feed).some((item) => item.dataset.seq === sequence)) {
+    // Tinode can report a cached message and the same sequence again while
+    // completing metadata synchronization; each server sequence is one bubble.
+    refreshOwnReadReceipts(selectedTopic);
+    return;
+  }
   const placeholder = $('.chat-empty', feed);
   placeholder?.remove();
   const element = document.createElement('article');
   const currentUid = getCurrentTinodeUserId();
   element.className = `message-bubble${message.from === currentUid ? ' message-bubble--own' : ''}`;
-  element.dataset.seq = String(message.seq || '');
+  if (isPending) {
+    element.classList.add('message-bubble--pending');
+    element._tinodeMessage = message;
+  }
+  element.dataset.seq = sequence;
   if (message._failed) element.classList.add('message-bubble--failed');
   const paragraph = document.createElement('p');
   paragraph.textContent = messageText(message.content);
@@ -205,25 +263,29 @@ function renderMessage(message) {
   meta.append(time);
   if (message.from === currentUid) {
     const check = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
-    check.setAttribute('viewBox', '0 0 12 12');
+    check.setAttribute('viewBox', '0 0 18 12');
     check.setAttribute('aria-hidden', 'true');
     check.classList.add('message-check-icon');
     const read = isMessageReadByPeer(selectedTopic, message.seq);
     check.classList.toggle('message-read', read);
     const firstTick = document.createElementNS('http://www.w3.org/2000/svg', 'path');
-    firstTick.setAttribute('d', 'M1.5 6.2 4.1 8.7 9 3.4');
+    firstTick.setAttribute('d', 'M1 6 3.5 8.5 7.5 4');
     check.append(firstTick);
     if (read) {
       const secondTick = document.createElementNS('http://www.w3.org/2000/svg', 'path');
       secondTick.dataset.secondTick = 'true';
-      secondTick.setAttribute('d', 'm5.2 7.9 4.8-4.5');
+      secondTick.setAttribute('d', 'M11 6 13.5 8.5 17.5 4');
       check.append(secondTick);
+  } else if (isPending) {
+    check.dataset.singleTick = 'true';
+    firstTick.dataset.singleTick = 'true';
+    firstTick.setAttribute('d', 'M3 6 6 9 12 3');
     }
     check.setAttribute('aria-label', read ? 'Прочитано' : 'Отправлено');
     meta.append(check);
   }
   element.append(meta);
-  feed.append(element);
+  insertMessageBySequence(feed, element, Number(message.seq));
   if (message.from === currentUid && selectedTopic) refreshOwnReadReceipts(selectedTopic);
 }
 
@@ -242,19 +304,11 @@ async function loadEarlierHistory(feed, topic) {
   try {
     const result = await loadEarlierMessages(topic, beforeSeq);
     hasEarlierMessages = result.hasEarlier;
-    const fragment = document.createDocumentFragment();
     const previousTopic = selectedTopic;
     selectedTopic = topic;
-    result.messages.forEach((message) => {
-      renderMessage(message);
-      const element = feed.lastElementChild;
-      if (element) fragment.append(element);
-    });
+    result.messages.forEach(renderMessage);
     selectedTopic = previousTopic;
-    if (fragment.childNodes.length) {
-      feed.prepend(fragment);
-      feed.scrollTop = oldTop + feed.scrollHeight - oldHeight;
-    }
+    if (feed.scrollHeight > oldHeight) feed.scrollTop = oldTop + feed.scrollHeight - oldHeight;
   } catch (error) {
     show(`Не удалось загрузить предыдущие сообщения: ${error.message}`, 'error');
   } finally {
@@ -266,8 +320,10 @@ function refreshOwnReadReceipts(topic) {
   if (!topic || topic !== selectedTopic) return;
   const readSeq = getPeerReadSequence(topic);
   $$('.message-bubble--own', $('#message-feed')).forEach((message) => {
-    const read = readSeq >= Number(message.dataset.seq || Infinity)
-      || isMessageReadByPeer(topic, message.dataset.seq);
+    const sequence = Number(message.dataset.seq);
+    const read = sequence > 0 && (
+      readSeq >= sequence || isMessageReadByPeer(topic, sequence)
+    );
     const check = $('.message-check-icon', message);
     if (!check) return;
     check.classList.toggle('message-read', read);
@@ -276,9 +332,10 @@ function refreshOwnReadReceipts(topic) {
     if (read && !secondTick) {
       const path = document.createElementNS('http://www.w3.org/2000/svg', 'path');
       path.dataset.secondTick = 'true';
-      path.setAttribute('d', 'm5.2 7.9 4.8-4.5');
+      path.setAttribute('d', 'M11 6 13.5 8.5 17.5 4');
       check.append(path);
     } else if (!read) secondTick?.remove();
+    check.querySelector('[data-single-tick]')?.remove();
   });
 }
 
@@ -312,8 +369,21 @@ async function openConversation(conversation) {
         if (!message) {
           const messages = [];
           selectedTopic?.messages((item) => messages.push(item));
-          feed.replaceChildren();
-          messages.forEach(renderMessage);
+          $$('.message-bubble--pending', feed).forEach((item) => {
+            const sequence = item.dataset.seq;
+            if (sequence && sequence !== '0' && Number(sequence) < 0x7fffffff) {
+              item.classList.remove('message-bubble--pending');
+            } else {
+              item.remove();
+            }
+          });
+          const emptyFeed = $('.chat-empty', feed);
+          if (messages.length) emptyFeed?.remove();
+          messages
+            .sort((first, second) => Number(first.seq) - Number(second.seq))
+            .filter((item) => Number(item.seq) < 0x7fffffff)
+            .forEach(renderMessage);
+          refreshOwnReadReceipts(selectedTopic);
           scrollToLatest(feed);
         } else {
           const wasAtBottom = feed.scrollHeight - feed.scrollTop - feed.clientHeight < 80;
@@ -515,10 +585,14 @@ async function start() {
     const submit = $('button[type="submit"]', event.currentTarget);
     submit.disabled = true;
     try {
-      await sendMessage(selectedTopic, text, file);
+      await sendMessage(selectedTopic, text, file, selectedConversation?.participant_id);
       input.value = '';
       clearAttachment();
     } catch (error) {
+      if (error.deliveryConfirmed) {
+        input.value = '';
+        clearAttachment();
+      }
       show(error.deliveryUnknown
         ? error.message
         : error.message || 'Не удалось отправить сообщение', 'error');

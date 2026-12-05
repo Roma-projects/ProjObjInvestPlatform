@@ -300,7 +300,9 @@ export async function getConversation(peerUid, handlers = {}) {
   activeTopics.set(topic.name, topic);
   return {
     topic,
-    messages: collectMessages(topic).slice(-INITIAL_MESSAGE_LIMIT),
+    messages: collectMessages(topic)
+      .sort((first, second) => first.seq - second.seq)
+      .slice(-INITIAL_MESSAGE_LIMIT),
     peer: topic.p2pPeerDesc?.(),
     title,
   };
@@ -310,7 +312,9 @@ export async function loadEarlierMessages(topic, beforeSeq, limit = MESSAGE_PAGE
   const before = Number(beforeSeq);
   if (!Number.isInteger(before) || before <= 1) return { messages: [], hasEarlier: false };
   await topic.getMeta({ what: 'data', data: { before, limit } });
-  const older = collectMessages(topic).filter((message) => message.seq < before);
+  const older = collectMessages(topic)
+    .filter((message) => message.seq < before)
+    .sort((first, second) => first.seq - second.seq);
   const messages = older.slice(-limit);
   return { messages, hasEarlier: messages.length === limit && messages[0].seq > 1 };
 }
@@ -389,10 +393,18 @@ export async function markMessagesRead(topic) {
   if (highest) topic.noteRead(highest);
 }
 
-export async function sendMessage(topic, text, file = null) {
+export async function sendMessage(topic, text, file = null, recipientUserId = null) {
   const tinode = await getTinode();
   if (!topic?.name || !topic.isSubscribed?.()) {
     throw new Error('Диалог отключён от сервера. Выберите диалог ещё раз и повторите отправку.');
+  }
+  const peerUid = peerUidForTopic(topic, currentUserId);
+  const recipientId = recipientUserId || (peerUid ? (await apiRequest(
+    API_BASE.messaging,
+    `/api/messages/identity/by-tinode/${encodeURIComponent(peerUid)}`,
+  )).user_id : null);
+  if (!recipientId || !/^[0-9a-f-]{36}$/i.test(String(recipientId))) {
+    throw new Error('Не удалось надёжно определить получателя сообщения. Обновите диалог и повторите отправку.');
   }
   let content = text;
   let attachments;
@@ -411,9 +423,13 @@ export async function sendMessage(topic, text, file = null) {
     attachments = [ref];
   }
   try {
+    // Tinode echoes a normal publish back to its sender. The SDK also routes
+    // the successful publish into this topic's local cache, so accepting both
+    // copies renders one message twice (once from each side of the echo).
+    // Suppress the server echo; the SDK still confirms and caches our own copy.
     const response = attachments
-      ? await topic.publishMessage(tinode.createMessage(topic.name, content, false))
-      : await topic.publish(content);
+      ? await topic.publishMessage(tinode.createMessage(topic.name, content, true))
+      : await topic.publish(content, true);
     // Topic.publishMessage in the installed SDK catches publish failures and
     // resolves undefined after marking its local message as failed.
     if (!response) {
@@ -421,6 +437,20 @@ export async function sendMessage(topic, text, file = null) {
       timeout.code = 504;
       timeout.deliveryUnknown = true;
       throw timeout;
+    }
+    // Tinode delivery and application notifications are separate pipelines.
+    // Notify the verified peer only after Tinode confirms the publication.
+    try {
+      await apiRequest(API_BASE.messaging, '/api/messages/notifications', {
+        method: 'POST',
+        body: JSON.stringify({ recipient_id: recipientId, message_id: `${topic.name}:${response.params?.seq || response.seq || ''}` }),
+      });
+    } catch (error) {
+      // The Tinode publish is already committed. Prevent the UI from inviting
+      // a retry that would create a duplicate message just to retry a notice.
+      error.deliveryConfirmed = true;
+      error.message = 'Сообщение доставлено, но не удалось поставить уведомление. Не отправляйте его повторно.';
+      throw error;
     }
     return response;
   } catch (error) {

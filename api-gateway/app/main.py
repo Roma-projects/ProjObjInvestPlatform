@@ -136,7 +136,9 @@ def _is_public_auth(method: str, path: str) -> bool:
         ("POST", "/auth/forgot-password"), ("POST", "/auth/reset-password"),
         ("POST", "/auth/verify"), ("POST", "/auth/resend-code"),
     }
-    return (method, path) in public
+    return (method, path) in public or (
+        method == "GET" and path.startswith("/auth/users/") and path.endswith("/public-profile")
+    )
 
 
 def _is_public_catalog(method: str, path: str) -> bool:

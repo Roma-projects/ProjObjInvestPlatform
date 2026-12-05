@@ -269,6 +269,25 @@ class SearchService:
         row.pop("_id", None)
         return {"listing_id": listing_id, **row}
 
+    async def get_seller_businesses(self, seller_id: str) -> list[dict[str, Any]]:
+        """Return a limited public-card projection for a seller's published listings."""
+        if self._catalog is None:
+            raise RuntimeError("MongoDB catalog is not connected")
+        projection = {
+            "business_name": 1,
+            "short_description": 1,
+            "sale_price": 1,
+            "location": 1,
+            "main_photo": 1,
+            "photos": 1,
+            "avg_monthly_revenue": 1,
+            "verification_status": 1,
+        }
+        rows = await self._catalog.find(
+            {"seller_id": seller_id, "status": "published"}, projection
+        ).sort("_id", -1).limit(100).to_list(100)
+        return [{"listing_id": str(row.pop("_id")), **row} for row in rows]
+
     async def map_businesses(self, filters: dict[str, Any] | None = None) -> dict[str, Any]:
         """Return small public map markers, never private Listing-service fields."""
         if self._catalog is None:

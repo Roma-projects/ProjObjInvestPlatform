@@ -146,6 +146,17 @@
       <p class="blacklist__lead">Пользователи, добавленные в чёрный список, не смогут публиковать объявления и оставлять
         комментарии на платформе.</p>
 
+      <section class="bl-directory" aria-labelledby="bl-directory-title">
+        <h2 id="bl-directory-title">Найти пользователя для блокировки</h2>
+        <p>Ищите по имени, фамилии, email, телефону или UUID. Блокировка применяется только после указания причины и подтверждения.</p>
+        <form class="bl-directory__search" role="search">
+          <label for="blacklist-directory-query">Поиск по аккаунтам</label>
+          <input id="blacklist-directory-query" class="bl-directory__input" type="search" minlength="2" autocomplete="off" placeholder="Например, фамилия или email">
+        </form>
+        <p class="bl-directory__status" aria-live="polite"></p>
+        <ul class="bl-directory__results"></ul>
+      </section>
+
       <form class="bl-add" autocomplete="off">
         <label for="blacklist-user-id">ID пользователя</label>
         <input id="blacklist-user-id" name="user_id" type="text" inputmode="text" placeholder="UUID пользователя" required>
@@ -154,6 +165,7 @@
         <button type="submit">Заблокировать и снять объявления</button>
       </form>
 
+      <h2 class="blacklist__section-title">Уже заблокированные пользователи</h2>
       <form class="bl-search" role="search" action="#">
         <span aria-hidden="true" class="icon icon--30"><svg width="32" height="32" viewBox="0 0 32 32" fill="none"
             xmlns="http://www.w3.org/2000/svg">

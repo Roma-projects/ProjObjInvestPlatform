@@ -2,7 +2,7 @@ from collections.abc import AsyncIterator
 from uuid import UUID
 
 import httpx
-from fastapi import APIRouter, Depends, HTTPException, Request, status
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 from fastapi.responses import StreamingResponse
 from starlette.background import BackgroundTask
 from sqlalchemy import select
@@ -18,6 +18,7 @@ from app.schemas.moderation import (
     CatalogRemovalBody,
     DecisionBody,
     ModerationCaseRead,
+    UserSearchRead,
 )
 from app.services.moderation_service import ModerationService
 
@@ -147,14 +148,75 @@ async def get_private_document(
     )
 
 
-@router.get("/blacklist", response_model=list[BlacklistEntryRead])
-async def list_blacklist(
+@router.get("/users/search", response_model=list[UserSearchRead])
+async def search_users(
+    request: Request,
+    q: str = Query(min_length=2, max_length=200),
+    limit: int = Query(default=25, ge=1, le=50),
     _moderator: dict = Depends(require_moderator),
     session: AsyncSession = Depends(get_db),
-) -> list[BlacklistEntry]:
-    return list((await session.scalars(select(BlacklistEntry).where(
+) -> list[dict]:
+    """Search Auth profiles for the moderator's add-to-blacklist workflow."""
+    normalized = " ".join(q.split())
+    if len(normalized) < 2:
+        return []
+    try:
+        response = await request.app.state.http.get(
+            f"{settings.auth_url}/internal/auth/users/search",
+            params={"q": normalized, "limit": limit},
+            headers={"X-Moderation-Token": settings.auth_moderation_secret},
+        )
+    except httpx.HTTPError as exc:
+        raise HTTPException(status_code=503, detail="Auth identity lookup is unavailable") from exc
+    if response.status_code != status.HTTP_200_OK:
+        raise HTTPException(status_code=503, detail="Auth identity lookup is unavailable")
+    users = response.json()
+    user_ids = [user["user_id"] for user in users]
+    active_ids = set()
+    if user_ids:
+        active_ids = {
+            str(user_id)
+            for user_id in (await session.scalars(select(BlacklistEntry.user_id).where(
+                BlacklistEntry.is_active.is_(True), BlacklistEntry.user_id.in_(user_ids)
+            ))).all()
+        }
+    return [{**user, "is_blacklisted": user["user_id"] in active_ids} for user in users]
+
+
+@router.get("/blacklist", response_model=list[BlacklistEntryRead])
+async def list_blacklist(
+    request: Request,
+    _moderator: dict = Depends(require_moderator),
+    session: AsyncSession = Depends(get_db),
+) -> list[dict]:
+    entries = list((await session.scalars(select(BlacklistEntry).where(
         BlacklistEntry.is_active.is_(True)
     ).order_by(BlacklistEntry.created_at.desc()))).all())
+    if not entries:
+        return []
+
+    users_by_id: dict[str, dict] = {}
+    for offset in range(0, len(entries), 100):
+        batch = entries[offset:offset + 100]
+        try:
+            response = await request.app.state.http.get(
+                f"{settings.auth_url}/internal/auth/users",
+                params=[("user_ids", str(entry.user_id)) for entry in batch],
+                headers={"X-Moderation-Token": settings.auth_moderation_secret},
+            )
+        except httpx.HTTPError as exc:
+            raise HTTPException(status_code=503, detail="Auth identity lookup is unavailable") from exc
+        if response.status_code != status.HTTP_200_OK:
+            raise HTTPException(status_code=503, detail="Auth identity lookup is unavailable")
+        users_by_id.update({user["user_id"]: user for user in response.json()})
+
+    return [
+        {
+            **BlacklistEntryRead.model_validate(entry).model_dump(),
+            **{key: value for key, value in users_by_id.get(str(entry.user_id), {}).items() if key != "user_id"},
+        }
+        for entry in entries
+    ]
 
 
 @router.post("/blacklist", response_model=BlacklistEntryRead, status_code=status.HTTP_201_CREATED)

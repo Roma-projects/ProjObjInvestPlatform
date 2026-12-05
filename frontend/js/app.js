@@ -6,6 +6,7 @@ import {
   resendVerificationCode,
   refresh,
   resetPassword,
+  getPublicProfile,
   updateProfile,
   uploadAvatar,
   verifyEmail,
@@ -29,10 +30,11 @@ import {
   getModerationCase,
   getModerationCases,
   openModerationDocument,
+  searchModerationUsers,
   removeFromBlacklist,
   removeFromCatalog,
 } from '../src/services/moderation.js';
-import { getPublishedListing, search, searchMap } from '../src/services/search.js';
+import { getPublishedListing, getSellerListings, search, searchMap } from '../src/services/search.js';
 import {
   getConversation,
   getConversations,
@@ -2246,7 +2248,9 @@ function renderListingDetails(item) {
     ['Налоги', moneyOrEmpty(entry.taxes_expenses)], ['Маркетинг', moneyOrEmpty(entry.marketing_expenses)],
     ['Прочие расходы', moneyOrEmpty(entry.other_expenses)], ['Чистая прибыль', moneyOrEmpty(entry.net_profit)],
   ]));
-  renderDetailTab('tab-finance', [makeDetailSection('Показатели', [
+  const analytics = item.user_analytics && typeof item.user_analytics === 'object' ? item.user_analytics : {};
+  const financeAnalysis = buildFinanceAnalysis(financials, analytics, item.sale_price);
+  renderDetailTab('tab-finance', [financeAnalysis, makeDetailSection('Показатели', [
     ['Средняя выручка в месяц', moneyOrEmpty(revenue)], ['Средняя прибыль в месяц', moneyOrEmpty(profit)],
     ['Средний чек', moneyOrEmpty(item.average_check)], ['Заказов в месяц', item.monthly_orders],
     ['Уникальных клиентов в месяц', item.monthly_clients_unique],
@@ -2302,6 +2306,150 @@ function renderListingDetails(item) {
   });
 }
 
+function buildFinanceAnalysis(financials, analytics, salePrice) {
+  const section = document.createElement('section');
+  section.className = 'finance-analysis';
+  section.setAttribute('aria-labelledby', 'finance-analysis-title');
+  const title = document.createElement('h2');
+  title.className = 'heading heading--xl';
+  title.id = 'finance-analysis-title';
+  title.textContent = 'Финансовая аналитика от ИИ';
+  const note = document.createElement('p');
+  note.className = 'finance-analysis__note';
+  note.textContent = 'Сводные показатели рассчитаны по финансовым данным объявления и носят информационный характер.';
+  section.append(title, note);
+
+  const metrics = [
+    ['Средняя выручка', analytics.average_monthly_revenue],
+    ['Средняя чистая прибыль', analytics.average_monthly_net_profit],
+    ['Окупаемость', analytics.payback_months],
+  ].filter(([, value]) => Number.isFinite(Number(value)) && value !== null && value !== '');
+  if (metrics.length) {
+    const cards = document.createElement('div');
+    cards.className = 'finance-analysis__metrics';
+    metrics.forEach(([label, value]) => {
+      const card = document.createElement('article');
+      card.className = 'finance-analysis__metric';
+      const caption = document.createElement('span');
+      caption.textContent = label;
+      const amount = document.createElement('strong');
+      amount.textContent = label === 'Окупаемость'
+        ? `${Number(value).toLocaleString('ru-RU', { maximumFractionDigits: 1 })} мес.`
+        : formatMoney(value);
+      card.append(caption, amount);
+      cards.append(card);
+    });
+    section.append(cards);
+  }
+
+  const priceMin = analytics.fair_range_min;
+  const priceMax = analytics.fair_range_max;
+  const hasPriceMin = priceMin !== null && priceMin !== undefined && priceMin !== '' && Number.isFinite(Number(priceMin));
+  const hasPriceMax = priceMax !== null && priceMax !== undefined && priceMax !== '' && Number.isFinite(Number(priceMax));
+  if (hasPriceMin || hasPriceMax) {
+    const range = document.createElement('p');
+    range.className = 'finance-analysis__range';
+    const validMin = hasPriceMin ? formatMoney(priceMin) : '—';
+    const validMax = hasPriceMax ? formatMoney(priceMax) : '—';
+    range.textContent = `Ориентировочный диапазон стоимости: ${validMin} – ${validMax}`;
+    section.append(range);
+  }
+
+  const forecast = analytics.forecast_direction || analytics.revenue_trend;
+  if (forecast) {
+    const forecastText = document.createElement('p');
+    forecastText.className = 'finance-analysis__range';
+    const labels = { positive: 'положительная динамика', growth: 'рост', stable: 'стабильная динамика', negative: 'снижение', decline: 'снижение', up: 'рост', down: 'снижение', unknown: 'недостаточно данных' };
+    forecastText.textContent = `Прогноз динамики: ${labels[String(forecast).toLowerCase()] || String(forecast)}`;
+    section.append(forecastText);
+  }
+
+  const chart = buildFinanceChart(financials);
+  if (chart) section.append(chart);
+  else {
+    const empty = document.createElement('p');
+    empty.className = 'finance-analysis__empty';
+    empty.textContent = Object.keys(analytics).length
+      ? 'Для графика пока недостаточно данных по месяцам.'
+      : 'AI-отчёт и помесячные финансовые данные пока не опубликованы.';
+    section.append(empty);
+  }
+  if (!metrics.length && !Number.isFinite(Number(salePrice))) {
+    const disclaimer = document.createElement('p');
+    disclaimer.className = 'finance-analysis__empty';
+    disclaimer.textContent = 'Показатели появятся после публикации финансовых данных продавцом.';
+    section.append(disclaimer);
+  }
+  return section;
+}
+
+function buildFinanceChart(financials) {
+  const points = financials
+    .map((row) => ({
+      month: String(row.month || ''),
+      revenue: row.revenue === null || row.revenue === undefined || row.revenue === '' ? Number.NaN : Number(row.revenue),
+      profit: row.net_profit === null || row.net_profit === undefined || row.net_profit === '' ? Number.NaN : Number(row.net_profit),
+    }))
+    .filter((row) => row.month && Number.isFinite(row.revenue) && Number.isFinite(row.profit));
+  if (!points.length) return null;
+
+  const width = 720;
+  const height = 260;
+  const padding = { top: 24, right: 24, bottom: 54, left: 74 };
+  const plotWidth = width - padding.left - padding.right;
+  const plotHeight = height - padding.top - padding.bottom;
+  const max = Math.max(1, ...points.map((point) => Math.max(point.revenue, point.profit)));
+  const x = (index) => padding.left + (points.length === 1 ? plotWidth / 2 : index * plotWidth / (points.length - 1));
+  const y = (value) => padding.top + plotHeight - (Math.max(0, value) / max) * plotHeight;
+  const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+  svg.setAttribute('viewBox', `0 0 ${width} ${height}`);
+  svg.setAttribute('role', 'img');
+  svg.setAttribute('aria-label', 'График выручки и чистой прибыли по месяцам');
+  svg.classList.add('finance-chart');
+  const add = (tag, attrs, text) => {
+    const node = document.createElementNS(svg.namespaceURI, tag);
+    Object.entries(attrs).forEach(([key, value]) => node.setAttribute(key, String(value)));
+    if (text) node.textContent = text;
+    svg.append(node);
+    return node;
+  };
+  [0, 0.5, 1].forEach((ratio) => {
+    const lineY = padding.top + plotHeight * ratio;
+    add('line', { x1: padding.left, y1: lineY, x2: width - padding.right, y2: lineY, class: 'finance-chart__grid' });
+    add('text', { x: padding.left - 8, y: lineY + 4, 'text-anchor': 'end', class: 'finance-chart__axis' },
+      formatCompactMoney(max * (1 - ratio)));
+  });
+  const revenuePath = points.map((point, index) => `${index ? 'L' : 'M'} ${x(index)} ${y(point.revenue)}`).join(' ');
+  const profitPath = points.map((point, index) => `${index ? 'L' : 'M'} ${x(index)} ${y(point.profit)}`).join(' ');
+  add('path', { d: revenuePath, class: 'finance-chart__line finance-chart__line--revenue' });
+  add('path', { d: profitPath, class: 'finance-chart__line finance-chart__line--profit' });
+  points.forEach((point, index) => {
+    add('circle', { cx: x(index), cy: y(point.revenue), r: 4, class: 'finance-chart__point finance-chart__point--revenue' })
+      .append(document.createElementNS(svg.namespaceURI, 'title')).textContent = `${point.month}: выручка ${formatMoney(point.revenue)}`;
+    add('circle', { cx: x(index), cy: y(point.profit), r: 4, class: 'finance-chart__point finance-chart__point--profit' })
+      .append(document.createElementNS(svg.namespaceURI, 'title')).textContent = `${point.month}: прибыль ${formatMoney(point.profit)}`;
+    add('text', { x: x(index), y: height - padding.bottom + 20, 'text-anchor': 'middle', class: 'finance-chart__axis' }, point.month.slice(0, 7));
+  });
+  const wrapper = document.createElement('div');
+  wrapper.className = 'finance-analysis__chart-wrap';
+  const legend = document.createElement('div');
+  legend.className = 'finance-chart__legend';
+  [['Выручка', 'revenue'], ['Чистая прибыль', 'profit']].forEach(([label, kind]) => {
+    const item = document.createElement('span');
+    item.className = `finance-chart__legend-item finance-chart__legend-item--${kind}`;
+    item.textContent = label;
+    legend.append(item);
+  });
+  wrapper.append(svg, legend);
+  return wrapper;
+}
+
+function formatCompactMoney(value) {
+  const amount = Number(value);
+  if (!Number.isFinite(amount)) return '—';
+  return `${new Intl.NumberFormat('ru-RU', { notation: 'compact', maximumFractionDigits: 1 }).format(amount)} ₽`;
+}
+
 async function loadListingDetail() {
   const titleNode = $('.summary__title');
   if (titleNode) titleNode.textContent = 'Загрузка объявления…';
@@ -2337,19 +2485,57 @@ async function loadListingDetail() {
     if (badge) badge.textContent = item.verification_status === 'deep' ? 'Глубокая проверка' : 'Базовая проверка';
     const mainPhoto = $('.gallery__main');
     const photos = [item.main_photo, ...(item.photos || [])].filter(Boolean);
-    placeImage(mainPhoto, photos[0]);
-    $('.gallery__thumb--more')?.setAttribute('hidden', '');
-    $$('.gallery__thumb', document).forEach((button, index) => {
-      const image = photos[index + 1];
-      if (image) placeImage(button, image);
-      else button.hidden = true;
-      button.addEventListener('click', () => placeImage(mainPhoto, image));
-    });
+    let activePhotoIndex = 0;
+    const thumbButtons = $$('.gallery__thumb:not(.gallery__thumb--more)');
+    const previousButton = $('.gallery__arrow[aria-label*="Предыдущ"]');
+    const nextButton = $('.gallery__arrow[aria-label*="Следующ"]');
+    const moreButton = $('.gallery__thumb--more');
+    const showPhoto = (index) => {
+      if (!photos.length) {
+        placeImage(mainPhoto, null);
+        return;
+      }
+      activePhotoIndex = (index + photos.length) % photos.length;
+      placeImage(mainPhoto, photos[activePhotoIndex]);
+      const visibleThumbCount = Math.min(thumbButtons.length, Math.max(0, photos.length - 1));
+      thumbButtons.forEach((button, position) => {
+        const photoIndex = (activePhotoIndex + position + 1) % photos.length;
+        button.dataset.photoIndex = String(photoIndex);
+        button.hidden = position >= visibleThumbCount;
+        if (!button.hidden) {
+          placeImage(button, photos[photoIndex]);
+          button.classList.remove('is-active');
+          button.setAttribute('aria-label', `Показать фото ${photoIndex + 1}`);
+        }
+      });
+      if (moreButton) {
+        moreButton.hidden = photos.length <= visibleThumbCount + 1;
+        moreButton.textContent = photos.length > visibleThumbCount + 1 ? `+${photos.length - visibleThumbCount - 1}` : '';
+        moreButton.setAttribute('aria-label', `Показать ещё фото, всего ${photos.length}`);
+      }
+      if (previousButton) previousButton.disabled = photos.length < 2;
+      if (nextButton) nextButton.disabled = photos.length < 2;
+    };
+    showPhoto(0);
+    thumbButtons.forEach((button) => button.addEventListener('click', () => showPhoto(Number(button.dataset.photoIndex))));
+    previousButton?.addEventListener('click', () => showPhoto(activePhotoIndex - 1));
+    nextButton?.addEventListener('click', () => showPhoto(activePhotoIndex + 1));
+    moreButton?.addEventListener('click', () => showPhoto(activePhotoIndex + thumbButtons.length + 1));
     renderListingDetails(item);
     const sellerName = $('.seller__name');
     if (sellerName && item.seller_name) sellerName.textContent = item.seller_name;
     const sellerRole = $('.seller__role');
     if (sellerRole) sellerRole.textContent = displayEnum(item.seller_status) || 'Продавец';
+    const sellerProfile = $('.seller__profile-link');
+    if (sellerProfile && item.seller_id) {
+      sellerProfile.href = `public-profile.html#${encodeURIComponent(item.seller_id)}`;
+      sellerProfile.hidden = false;
+    }
+    const sellerAvatarLink = $('.seller__avatar-link');
+    if (sellerAvatarLink && item.seller_id) {
+      sellerAvatarLink.href = `public-profile.html#${encodeURIComponent(item.seller_id)}`;
+      sellerAvatarLink.hidden = false;
+    }
     $('.seller__seen')?.remove();
     const contact = $('.seller__btn--primary');
     if (contact && item.seller_id) {
@@ -2401,6 +2587,86 @@ async function loadListingDetail() {
     }
   } catch (error) {
     notify(error.message, 'error');
+  }
+}
+
+async function loadPublicProfile() {
+  const root = $('[data-public-profile]');
+  if (!root) return;
+  const sellerId = decodeURIComponent(location.hash.slice(1));
+  if (!sellerId) {
+    root.append(emptyState('Профиль продавца не указан.', 'Перейти в каталог', 'catalog.html'));
+    root.setAttribute('aria-busy', 'false');
+    return;
+  }
+  root.setAttribute('aria-busy', 'true');
+  const listingContainer = $('[data-profile-listings]', root);
+  if (listingContainer) listingContainer.replaceChildren(emptyState('Загружаем объявления…'));
+  try {
+    const [profile, response] = await Promise.all([getPublicProfile(sellerId), getSellerListings(sellerId)]);
+    const name = [profile.last_name, profile.first_name, profile.patronymic].filter(Boolean).join(' ') || 'Продавец';
+    const title = $('[data-profile-name]', root);
+    const email = $('[data-profile-email]', root);
+    const phone = $('[data-profile-phone]', root);
+    const avatar = $('[data-profile-avatar]', root);
+    if (title) title.textContent = name;
+    if (email) {
+      email.textContent = profile.email || 'Не указан';
+      email.hidden = !profile.email;
+      if (profile.email) email.href = `mailto:${profile.email}`;
+    }
+    if (phone) {
+      phone.textContent = profile.phone || 'Не указан';
+      phone.hidden = !profile.phone;
+      if (profile.phone) phone.href = `tel:${profile.phone}`;
+    }
+    if (avatar && profile.avatar) {
+      try {
+        const avatarUrl = new URL(profile.avatar, location.href);
+        if (avatarUrl.origin === location.origin && avatarUrl.pathname.startsWith('/public/avatars/')) {
+          avatar.style.backgroundImage = `url("${avatarUrl.href.replaceAll('"', '%22')}")`;
+        }
+      } catch { /* Keep the initials avatar if the saved URL is malformed. */ }
+    }
+    const description = $('[data-profile-description]', root);
+    if (description) description.textContent = profile.business_description || 'Продавец пока не добавил описание.';
+    const list = $('[data-profile-listings]', root);
+    const items = Array.isArray(response?.items) ? response.items : [];
+    if (!list) {
+      root.setAttribute('aria-busy', 'false');
+      return;
+    }
+    list.replaceChildren();
+    if (!items.length) {
+      list.append(emptyState('У продавца пока нет опубликованных объявлений.'));
+      root.setAttribute('aria-busy', 'false');
+      return;
+    }
+    items.forEach((item) => {
+      const card = document.createElement('a');
+      card.className = 'public-profile__listing';
+      card.href = `listing.html#${encodeURIComponent(item.listing_id)}`;
+      const image = document.createElement('span');
+      image.className = 'public-profile__listing-image';
+      placeImage(image, item.main_photo || item.photos?.[0]);
+      const details = document.createElement('span');
+      details.className = 'public-profile__listing-details';
+      const listingName = document.createElement('strong');
+      listingName.textContent = item.business_name || 'Бизнес на продаже';
+      const price = document.createElement('span');
+      price.textContent = formatMoney(item.sale_price);
+      const city = document.createElement('span');
+      city.textContent = item.location?.city || 'Город не указан';
+      details.append(listingName, price, city);
+      card.append(image, details);
+      list.append(card);
+    });
+    root.setAttribute('aria-busy', 'false');
+  } catch (error) {
+    if (listingContainer) {
+      listingContainer.replaceChildren(emptyState(error.status === 404 ? 'Публичный профиль не найден.' : `Не удалось загрузить профиль: ${error.message}`, 'Вернуться в каталог', 'catalog.html'));
+    }
+    root.setAttribute('aria-busy', 'false');
   }
 }
 
@@ -2631,7 +2897,7 @@ async function bindModerationDetail() {
     const isPublished = ['approved', 'auto_approved'].includes(moderationCase.status);
     if (decisionRow) decisionRow.hidden = !isPending;
     const description = document.createElement('div');
-    description.className = 'analysis-block';
+    description.className = 'analysis-block analysis-block--description';
     const descriptionTitle = document.createElement('h2');
     descriptionTitle.className = 'section-title';
     descriptionTitle.textContent = 'Описание и сведения';
@@ -3611,9 +3877,103 @@ async function bindBlacklist() {
   const found = $('.bl-found');
   const banForm = $('.bl-add');
   let entries = [];
+  const directorySearch = $('.bl-directory__input');
+  const directoryResults = $('.bl-directory__results');
+  const directoryStatus = $('.bl-directory__status');
+  let directoryTimer = null;
+  let directoryRequest = 0;
+  const renderDirectory = (users) => {
+    if (!directoryResults) return;
+    directoryResults.replaceChildren();
+    if (!users.length) {
+      const empty = document.createElement('li');
+      empty.className = 'bl-directory__empty';
+      empty.textContent = 'Пользователи не найдены.';
+      directoryResults.append(empty);
+      return;
+    }
+    users.forEach((user) => {
+      const row = document.createElement('li');
+      row.className = 'bl-directory__result';
+      const info = document.createElement('div');
+      info.className = 'bl-directory__info';
+      const name = document.createElement('strong');
+      name.textContent = [user.last_name, user.first_name, user.patronymic].filter(Boolean).join(' ') || 'Пользователь';
+      const contact = document.createElement('span');
+      contact.textContent = [user.email, user.phone].filter(Boolean).join(' · ');
+      const id = document.createElement('small');
+      id.textContent = user.user_id;
+      info.append(name, contact, id);
+      const action = document.createElement('button');
+      action.type = 'button';
+      action.className = 'bl-directory__select';
+      if (user.is_blacklisted) {
+        action.textContent = 'Уже заблокирован';
+        action.disabled = true;
+      } else {
+        action.textContent = 'Выбрать';
+        action.addEventListener('click', () => {
+          const userIdInput = banForm?.elements.namedItem('user_id');
+          if (userIdInput) userIdInput.value = user.user_id;
+          banForm?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+          banForm?.elements.namedItem('reason')?.focus({ preventScroll: true });
+          notify(`Выбран пользователь: ${name.textContent}. Укажите причину и подтвердите блокировку.`);
+        });
+      }
+      row.append(info, action);
+      directoryResults.append(row);
+    });
+  };
+  $('.bl-directory__search')?.addEventListener('submit', (event) => event.preventDefault());
+  directorySearch?.addEventListener('input', () => {
+    clearTimeout(directoryTimer);
+    const query = directorySearch.value.trim().replace(/\s+/g, ' ');
+    const requestId = ++directoryRequest;
+    if (query.length < 2) {
+      directoryStatus.textContent = query ? 'Введите не менее 2 символов.' : '';
+      directoryResults?.replaceChildren();
+      return;
+    }
+    directoryStatus.textContent = 'Ищем пользователей…';
+    directoryTimer = setTimeout(async () => {
+      try {
+        const users = asItems(await searchModerationUsers(query));
+        if (requestId !== directoryRequest) return;
+        directoryStatus.textContent = `Найдено аккаунтов: ${users.length}${users.length === 25 ? ' (показано до 25 результатов)' : ''}`;
+        renderDirectory(users);
+      } catch (error) {
+        if (requestId !== directoryRequest) return;
+        directoryStatus.textContent = error.status === 403
+          ? 'Поиск доступен только модератору.'
+          : `Не удалось выполнить поиск: ${error.message}`;
+        directoryResults?.replaceChildren();
+      }
+    }, 250);
+  });
   const render = () => {
-    const query = search?.value.trim().toLowerCase() || '';
-    const filtered = entries.filter((entry) => `${entry.user_id} ${entry.reason}`.toLowerCase().includes(query));
+    const query = search?.value.trim().toLocaleLowerCase('ru-RU').replace(/\s+/g, ' ') || '';
+    const normalizePhoneDigits = (value) => {
+      const digits = String(value || '').replace(/\D/g, '');
+      return digits.length === 11 && /^[78]/.test(digits) ? digits.slice(1) : digits;
+    };
+    const queryDigits = normalizePhoneDigits(query);
+    const queryTerms = query.split(' ').filter(Boolean);
+    const filtered = entries.filter((entry) => {
+      const fullName = [entry.last_name, entry.first_name, entry.patronymic].filter(Boolean).join(' ');
+      const searchable = [
+        fullName,
+        entry.first_name,
+        entry.last_name,
+        entry.patronymic,
+        entry.email,
+        entry.phone,
+        entry.user_id,
+        entry.reason,
+      ].filter(Boolean).join(' ').toLocaleLowerCase('ru-RU').replace(/\s+/g, ' ');
+      const searchableDigits = normalizePhoneDigits(entry.phone);
+      return !query || queryTerms.every((term) => searchable.includes(term))
+        || (queryDigits.length > 0 && searchableDigits.includes(queryDigits));
+    });
     list.replaceChildren();
     if (found) found.textContent = `Найдено: ${filtered.length}`;
     if (!filtered.length) {
@@ -3633,10 +3993,10 @@ async function bindBlacklist() {
       info.className = 'user-card__info';
       const name = document.createElement('h2');
       name.className = 'user-card__name';
-      name.textContent = 'Пользователь';
+      name.textContent = [entry.last_name, entry.first_name, entry.patronymic].filter(Boolean).join(' ') || 'Пользователь';
       const reason = document.createElement('p');
       reason.className = 'user-card__contacts';
-      reason.textContent = `Причина: ${entry.reason}`;
+      reason.textContent = [entry.email, entry.phone, `Причина: ${entry.reason}`].filter(Boolean).join(' · ');
       info.append(name, reason);
       const idBlock = document.createElement('dl');
       idBlock.className = 'user-card__id';
@@ -3865,7 +4225,7 @@ async function start() {
   }
 
   bindGlobalUi();
-  if (!userResolved) activeUser = await resolveCurrentUser().catch(() => null);
+  if (!userResolved && page !== 'public-profile.html') activeUser = await resolveCurrentUser().catch(() => null);
   if (activeUser) {
     loadedUser = activeUser;
     if (page !== 'messages.html') {
@@ -3873,7 +4233,7 @@ async function start() {
       void refreshMessageBadges();
     }
   }
-  await initializeNotificationCenter(activeUser);
+  if (page !== 'public-profile.html') await initializeNotificationCenter(activeUser);
   registerAuthForms();
   await applyModeratorCatalogNavigation();
   bindCatalog();
@@ -3885,6 +4245,7 @@ async function start() {
   if (page === 'my-listings.html') loadOwnListings();
   if (page === 'profile.html' || page === 'moderator-profile.html') loadProfile();
   if (page === 'listing.html') loadListingDetail();
+  if (page === 'public-profile.html') loadPublicProfile();
   if (page === 'moderation-queue.html') loadModerationQueue();
   if (page === 'moderation-detail.html') bindModerationDetail();
   if (page === 'blacklist.html') bindBlacklist();

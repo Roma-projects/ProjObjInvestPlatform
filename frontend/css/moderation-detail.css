@@ -95,9 +95,13 @@ body {
   color: var(--color-text);
 }
 
-.detail__topbar,
-.detail__container {
+.detail__topbar {
   width: min(calc(100% - 60px), 1100px);
+  margin-inline: auto;
+}
+
+.detail__container {
+  width: calc(100% - 60px);
   margin-inline: auto;
 }
 
@@ -355,6 +359,7 @@ body {
 }
 
 .analysis-grid > .analysis-block:first-child,
+.analysis-grid > .analysis-block--description,
 .analysis-grid > .ai-review,
 .analysis-grid > .moderation-issues {
   grid-column: 1 / -1;
@@ -362,7 +367,7 @@ body {
 
 .moderation-description__grid {
   display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
+  grid-template-columns: minmax(0, 1fr);
   gap: 14px;
 }
 
@@ -1047,9 +1052,12 @@ body {
     padding-bottom: 98px;
   }
 
-  .detail__topbar,
-  .detail__container {
+  .detail__topbar {
     width: min(calc(100% - 28px), 1100px);
+  }
+
+  .detail__container {
+    width: calc(100% - 28px);
   }
 
   .detail__topbar {

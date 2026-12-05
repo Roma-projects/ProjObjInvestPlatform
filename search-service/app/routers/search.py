@@ -62,6 +62,12 @@ async def catalog_map_json(body: CatalogMapRequest) -> dict:
     return await search_service.map_businesses(body.model_dump(exclude_none=True))
 
 
+@router.get("/catalog/seller/{seller_id}")
+async def get_seller_catalog(seller_id: str) -> dict:
+    items = await search_service.get_seller_businesses(seller_id)
+    return {"items": items}
+
+
 @router.get("/catalog/{listing_id}")
 async def get_catalog_business(listing_id: str) -> dict:
     item = await search_service.get_business(listing_id)

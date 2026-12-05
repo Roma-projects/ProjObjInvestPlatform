@@ -43,4 +43,20 @@ class BlacklistEntryRead(BaseModel):
     reason: str
     banned_by: UUID
     created_at: datetime
+    first_name: str | None = None
+    last_name: str | None = None
+    patronymic: str | None = None
+    email: str | None = None
+    phone: str | None = None
+
+
+class UserSearchRead(BaseModel):
+    user_id: UUID
+    first_name: str
+    last_name: str
+    patronymic: str | None = None
+    email: str
+    phone: str | None = None
+    is_banned: bool = False
+    is_blacklisted: bool = False
 

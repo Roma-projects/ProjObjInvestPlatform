@@ -156,6 +156,20 @@ def _public_data(row: BusinessListing) -> dict[str, Any]:
         avg_revenue = sum(float(item.get("revenue", 0)) for item in finances) / len(finances)
     files = row.files or {}
     ai_report = (row.analytics_results or {}).get("ai_report", {})
+    user_analytics = dict(ai_report.get("user_analytics") or {})
+    metrics_summary = ai_report.get("metrics_summary") or {}
+    price_assessment = ai_report.get("price_assessment") or {}
+    forecast = ai_report.get("forecast") or {}
+    for key in ("average_monthly_revenue", "average_monthly_net_profit", "payback_months"):
+        if user_analytics.get(key) is None and metrics_summary.get(key) is not None:
+            user_analytics[key] = metrics_summary[key]
+    for key in ("fair_range_min", "fair_range_max"):
+        if user_analytics.get(key) is None and price_assessment.get(key) is not None:
+            user_analytics[key] = price_assessment[key]
+    if user_analytics.get("forecast_direction") is None:
+        direction = forecast.get("direction") or forecast.get("growth_trend")
+        if direction is not None:
+            user_analytics["forecast_direction"] = direction
     return {
         "seller_id": str(row.user_id),
         "seller_name": row.seller_name,
@@ -209,7 +223,7 @@ def _public_data(row: BusinessListing) -> dict[str, Any]:
         "transfer_method": row.transfer_method,
         "revenue_trend": row.revenue_trend,
         "verification_status": row.verification_status,
-        "user_analytics": ai_report.get("user_analytics", {}),
+        "user_analytics": user_analytics,
     }
 
 

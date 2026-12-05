@@ -33,6 +33,11 @@ export function getBlacklist() {
   return apiRequest(API_BASE.moderation, `${root}/blacklist`);
 }
 
+export function searchModerationUsers(query, limit = 25) {
+  const params = new URLSearchParams({ q: query, limit: String(limit) });
+  return apiRequest(API_BASE.moderation, `${root}/users/search?${params}`);
+}
+
 export function addToBlacklist(userId, reason) {
   return apiRequest(API_BASE.moderation, `${root}/blacklist`, {
     method: 'POST',

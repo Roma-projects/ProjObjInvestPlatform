@@ -1,0 +1,45 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="Публичный профиль продавца и опубликованные объявления на MieroVenture.">
+  <title>Профиль продавца — MieroVenture</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600;700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="/css/variables.css">
+  <link rel="stylesheet" href="/css/reset.css">
+  <link rel="stylesheet" href="/css/base.css">
+  <link rel="stylesheet" href="/css/catalog.css">
+  <link rel="stylesheet" href="/css/public-profile.css">
+  <link rel="stylesheet" href="/css/app.css">
+</head>
+<body>
+  <div class="layout public-profile-layout">
+    <main class="public-profile content" data-public-profile aria-live="polite" aria-busy="true">
+      <a class="public-profile__back" href="catalog.html">← Вернуться в каталог</a>
+      <section class="public-profile__hero" aria-labelledby="public-profile-title">
+        <div class="public-profile__avatar" data-profile-avatar aria-hidden="true"></div>
+        <div class="public-profile__identity">
+          <p class="public-profile__eyebrow">Публичный профиль продавца</p>
+          <h1 id="public-profile-title" data-profile-name>Загрузка профиля…</h1>
+          <p class="public-profile__description" data-profile-description></p>
+        </div>
+        <div class="public-profile__contacts" aria-label="Контакты продавца">
+          <a data-profile-email href="#" hidden></a>
+          <a data-profile-phone href="#" hidden></a>
+        </div>
+      </section>
+      <section class="public-profile__published" aria-labelledby="published-listings-title">
+        <div class="public-profile__section-head">
+          <h2 id="published-listings-title">Опубликованные объявления</h2>
+          <a href="catalog.html">Весь каталог</a>
+        </div>
+        <div class="public-profile__list" data-profile-listings></div>
+      </section>
+    </main>
+  </div>
+  <script type="module" src="/js/app.js"></script>
+</body>
+</html>

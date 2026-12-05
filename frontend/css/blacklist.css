@@ -116,6 +116,119 @@ body {
   line-height: 1.4;
 }
 
+.bl-directory {
+  margin-top: 28px;
+  padding: 22px;
+  border: 1px solid var(--color-muted);
+  border-radius: var(--radius-sm);
+  background: var(--color-surface);
+}
+
+.bl-directory h2,
+.blacklist__section-title {
+  margin: 0;
+  color: var(--color-dark);
+  font-size: 18px;
+  font-weight: 700;
+}
+
+.bl-directory > p:not(.bl-directory__status) {
+  margin: 8px 0 18px;
+  color: var(--color-text);
+  font-size: 13px;
+  line-height: 1.5;
+}
+
+.bl-directory__search {
+  display: grid;
+  gap: 8px;
+}
+
+.bl-directory__search label {
+  font-size: 12px;
+  font-weight: 700;
+}
+
+.bl-directory__input {
+  width: 100%;
+  min-height: 46px;
+  padding: 10px 12px;
+  border: 1px solid var(--color-muted);
+  border-radius: var(--radius-sm);
+  background: var(--color-background);
+  color: var(--color-dark);
+  font: inherit;
+}
+
+.bl-directory__input:focus-visible {
+  outline: 2px solid var(--color-primary);
+  outline-offset: 2px;
+}
+
+.bl-directory__status {
+  min-height: 20px;
+  margin: 12px 0;
+  color: var(--color-text);
+  font-size: 13px;
+}
+
+.bl-directory__results {
+  display: grid;
+  gap: 10px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.bl-directory__result {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 12px;
+  padding: 12px 14px;
+  border: 1px solid var(--color-muted);
+  border-radius: var(--radius-sm);
+}
+
+.bl-directory__info {
+  display: grid;
+  gap: 4px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.bl-directory__info strong { color: var(--color-dark); }
+.bl-directory__info span,
+.bl-directory__info small { color: var(--color-text); font-size: 12px; }
+
+.bl-directory__select {
+  min-height: 40px;
+  padding: 8px 14px;
+  border: 1px solid var(--color-primary);
+  border-radius: var(--radius-sm);
+  background: var(--color-primary);
+  color: var(--color-background);
+  font: inherit;
+  font-size: 13px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.bl-directory__select:disabled {
+  border-color: var(--color-muted);
+  background: var(--color-background);
+  color: var(--color-text);
+  cursor: default;
+}
+
+.bl-directory__empty {
+  padding: 12px 0;
+  color: var(--color-text);
+  font-size: 13px;
+}
+
+.blacklist__section-title { margin-top: 42px; }
+
 .bl-add {
   display: grid;
   grid-template-columns: minmax(220px, 1fr) minmax(260px, 2fr) auto;

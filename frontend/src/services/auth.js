@@ -49,6 +49,10 @@ export function me() {
   return apiRequest(API_BASE.auth, '/api/auth/me');
 }
 
+export function getPublicProfile(userId) {
+  return apiRequest(API_BASE.auth, `/api/auth/users/${encodeURIComponent(userId)}/public-profile`);
+}
+
 export function updateProfile(payload) {
   return apiRequest(API_BASE.auth, '/api/auth/me', {
     method: 'PATCH',

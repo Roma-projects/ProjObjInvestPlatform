@@ -63,6 +63,7 @@
 }
 .gallery__arrow { display: grid; place-items: center; color: var(--color-muted); }
 .gallery__arrow:hover { color: var(--color-primary); }
+.gallery__arrow:disabled { cursor: default; opacity: .45; }
 .gallery__thumb {
   aspect-ratio: 4 / 3;
   border: 1px solid var(--color-muted);
@@ -70,6 +71,8 @@
   background: rgba(185, 167, 160, .12);
 }
 .gallery__thumb:hover { border-color: var(--color-primary); }
+.gallery__thumb.is-active { border: 2px solid var(--color-primary); }
+.gallery__thumb[hidden] { display: none; }
 .gallery__thumb--more {
   background: var(--color-background);
   color: var(--color-label);
@@ -117,6 +120,12 @@
 .seller { display: flex; flex-direction: column; gap: 10px; padding: 18px 20px 14px; }
 .seller__person { display: flex; align-items: center; gap: 12px; margin-bottom: 6px; }
 .seller__avatar { flex: none; width: 48px; height: 48px; border-radius: 50%; background: var(--color-primary); }
+.seller__avatar-link { display: block; flex: none; border-radius: 50%; }
+.seller__avatar-link[hidden],
+.seller__profile-link[hidden] { display: none; }
+.seller__avatar-link:focus-visible,
+.seller__profile-link:focus-visible { outline: 2px solid var(--color-primary); outline-offset: 3px; }
+.seller__profile-link { width: fit-content; }
 .seller__name { color: var(--color-label); font-family: var(--font-display); font-size: 15px; font-weight: 700; }
 .seller__role { margin-top: 2px; color: var(--color-label); font-size: 12px; }
 
@@ -287,6 +296,36 @@
   color: var(--color-muted);
   font-size: 9px;
 }
+
+/* ---------- Публичная AI-финансовая сводка ---------- */
+.finance-analysis {
+  margin-bottom: 22px;
+  padding: 20px;
+  border: 1px solid var(--color-muted);
+  border-radius: var(--radius-md);
+  background: linear-gradient(145deg, #fff, #fbf7f2);
+}
+.finance-analysis__note,
+.finance-analysis__empty { margin-top: 8px; color: var(--color-dark); font-size: 13px; line-height: 1.5; }
+.finance-analysis__metrics { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 12px; margin-top: 18px; }
+.finance-analysis__metric { display: grid; gap: 6px; padding: 14px; border: 1px solid var(--color-muted); border-radius: var(--radius-sm); background: #fff; }
+.finance-analysis__metric span { color: var(--color-dark); font-size: 12px; }
+.finance-analysis__metric strong { color: var(--color-primary); font-family: var(--font-display); font-size: 18px; }
+.finance-analysis__range { margin-top: 12px; color: var(--color-label); font-size: 14px; font-weight: 600; }
+.finance-analysis__chart-wrap { margin-top: 18px; overflow-x: auto; }
+.finance-chart { display: block; width: 100%; min-width: 420px; height: auto; overflow: visible; }
+.finance-chart__grid { stroke: var(--color-muted); stroke-width: 1; }
+.finance-chart__axis { fill: var(--color-dark); font-family: var(--font-body, sans-serif); font-size: 11px; }
+.finance-chart__line { fill: none; stroke-width: 3; stroke-linecap: round; stroke-linejoin: round; }
+.finance-chart__line--revenue { stroke: var(--color-primary); }
+.finance-chart__line--profit { stroke: #4b8267; }
+.finance-chart__point { stroke: #fff; stroke-width: 2; }
+.finance-chart__point--revenue { fill: var(--color-primary); }
+.finance-chart__point--profit { fill: #4b8267; }
+.finance-chart__legend { display: flex; flex-wrap: wrap; gap: 16px; margin-top: 8px; color: var(--color-label); font-size: 12px; }
+.finance-chart__legend-item::before { display: inline-block; width: 9px; height: 9px; margin-right: 7px; border-radius: 50%; content: ""; }
+.finance-chart__legend-item--revenue::before { background: var(--color-primary); }
+.finance-chart__legend-item--profit::before { background: #4b8267; }
 
 @media (max-width: 1320px) {
   .month { grid-template-columns: repeat(auto-fill, minmax(120px, 1fr)); gap: 10px; }

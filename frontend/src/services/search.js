@@ -19,6 +19,10 @@ export function getPublishedListing(id) {
   return apiRequest(API_BASE.search, `/api/catalog/${encodeURIComponent(id)}`);
 }
 
+export function getSellerListings(sellerId) {
+  return apiRequest(API_BASE.search, `/api/catalog/seller/${encodeURIComponent(sellerId)}`);
+}
+
 export function suggest(q, limit = 10) {
   return apiRequest(API_BASE.search, '/api/search/suggest', {
     method: 'POST',

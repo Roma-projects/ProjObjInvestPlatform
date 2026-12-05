@@ -3,6 +3,7 @@
 from collections.abc import AsyncGenerator
 import asyncio
 from pathlib import Path
+from uuid import UUID
 
 from fastapi import APIRouter, Depends, File, HTTPException, Request, Response, UploadFile, status
 from fastapi.responses import JSONResponse
@@ -161,6 +162,30 @@ async def resend_code(body: ResendCodeBody, request: Request, service: IdentityS
 @router.get("/me", response_model=IdentityResponse)
 async def me(user: User = Depends(get_current_user)) -> IdentityResponse:
     return IdentityResponse.model_validate(user)
+
+
+@router.get("/users/{user_id}/public-profile")
+async def public_profile(user_id: UUID, session: AsyncSession = Depends(get_db)) -> dict[str, str | None]:
+    """Return the public contact card for an active, non-banned seller."""
+    user = await session.scalar(
+        select(User).where(
+            User.user_id == user_id,
+            User.is_active.is_(True),
+            User.is_banned.is_(False),
+        )
+    )
+    if user is None:
+        raise HTTPException(status_code=404, detail="Public profile not found")
+    return {
+        "user_id": str(user.user_id),
+        "first_name": user.first_name,
+        "last_name": user.last_name,
+        "patronymic": user.patronymic,
+        "email": user.email,
+        "phone": user.phone,
+        "avatar": user.avatar,
+        "business_description": user.business_description,
+    }
 
 
 @router.patch("/me", response_model=IdentityResponse)

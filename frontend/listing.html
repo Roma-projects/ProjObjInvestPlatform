@@ -134,7 +134,7 @@
               <button class="gallery__thumb" type="button" aria-label="Фото 1"></button>
               <button class="gallery__thumb" type="button" aria-label="Фото 2"></button>
               <button class="gallery__thumb" type="button" aria-label="Фото 3"></button>
-              <button class="gallery__thumb gallery__thumb--more" type="button" aria-label="Ещё 4 фото">+4</button>
+              <button class="gallery__thumb gallery__thumb--more" type="button" aria-label="Ещё фото" hidden></button>
               <button class="gallery__arrow" type="button" aria-label="Следующие фото"><span class="icon icon--12"
                   aria-hidden="true"><svg width="20" height="20" viewBox="0 0 20 20" fill="none"
                     xmlns="http://www.w3.org/2000/svg">
@@ -175,9 +175,11 @@
         <!-- Продавец -->
         <aside class="seller" aria-label="Продавец">
           <div class="seller__person">
-            <span class="seller__avatar" aria-hidden="true"></span>
+            <a class="seller__avatar-link" href="public-profile.html" aria-label="Публичный профиль продавца" hidden>
+              <span class="seller__avatar" aria-hidden="true"></span>
+            </a>
             <div>
-              <p class="seller__name">Иван Петров</p>
+              <a class="seller__profile-link" href="public-profile.html" hidden><p class="seller__name">Иван Петров</p></a>
               <p class="seller__role">Собственник</p>
             </div>
           </div>

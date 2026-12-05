@@ -6,6 +6,15 @@ let tinodeClient;
 let tinodeReady;
 let currentUserId;
 let tinodeApiKey;
+let meSubscriptionsLoaded = false;
+let meSubscriptionsPromise = null;
+let loadingMeSubscriptions = false;
+let conversationMetadataLoads = 0;
+let reconnectPromise = null;
+const activeTopics = new Map();
+const identitiesByUid = new Map();
+const INITIAL_MESSAGE_LIMIT = 30;
+const MESSAGE_PAGE_SIZE = 30;
 const MAX_ATTACHMENT_BYTES = 8 * 1024 * 1024;
 const ALLOWED_ATTACHMENT_TYPES = new Set(['image/jpeg', 'image/png', 'image/gif', 'image/webp', 'application/pdf', 'text/plain']);
 const ALLOWED_ATTACHMENT_EXTENSIONS = /\.(?:jpe?g|png|gif|webp|pdf|txt)$/i;
@@ -51,16 +60,52 @@ async function connectTinode() {
     persist: true,
   });
   tinodeClient = client;
+  let initialLoginCompleted = false;
+  client.onConnect = () => {
+    if (initialLoginCompleted && client.getCurrentUserID() && !client.isAuthenticated() && !reconnectPromise) {
+      reconnectPromise = restoreTinodeConnection(client).catch((error) => {
+        window.dispatchEvent(new CustomEvent('tinode:connection', { detail: { connected: false, error } }));
+      }).finally(() => {
+        reconnectPromise = null;
+      });
+    }
+  };
+  client.onDisconnect = (error) => {
+    if (tinodeClient !== client) return;
+    meSubscriptionsLoaded = false;
+    window.dispatchEvent(new CustomEvent('tinode:connection', { detail: { connected: false, error } }));
+  };
   await client.connect();
   await client.login('basic', btoa(unescape(encodeURIComponent(getAccessToken()))));
+  initialLoginCompleted = true;
   currentUserId = client.getCurrentUserID();
-  client.onDisconnect = () => {
-    if (tinodeClient !== client) return;
-    tinodeReady = null;
-    tinodeClient = null;
-    currentUserId = null;
-  };
+  window.dispatchEvent(new CustomEvent('tinode:connection', { detail: { connected: true } }));
   return client;
+}
+
+async function restoreTinodeConnection(client) {
+  const token = client.getAuthToken()?.token;
+  if (!token) throw new Error('Сеанс чата истёк. Обновите страницу и войдите снова.');
+  await client.login('token', token);
+  const me = client.getMeTopic();
+  loadingMeSubscriptions = true;
+  try {
+    await me.subscribe();
+    await me.getMeta({ what: 'sub', sub: { limit: 100 } });
+  } finally {
+    loadingMeSubscriptions = false;
+  }
+  meSubscriptionsLoaded = true;
+  await Promise.all([...activeTopics.values()].map(async (topic) => {
+    const peerUid = peerUidForTopic(topic, currentUserId);
+    await topic.subscribe();
+    await topic.getMeta({
+      what: peerUid ? 'data sub' : 'data',
+      ...(peerUid ? { sub: { user: peerUid } } : {}),
+      data: { since: (topic.maxMsgSeq?.() || 0) + 1, limit: MESSAGE_PAGE_SIZE },
+    });
+  }));
+  window.dispatchEvent(new CustomEvent('tinode:connection', { detail: { connected: true } }));
 }
 
 function loadTinodeSdk() {
@@ -121,30 +166,86 @@ function peerUidFromP2pName(topicName, ownUid) {
   }
 }
 
+function peerUidForTopic(topic, ownUid) {
+  const canonicalPeer = peerUidFromP2pName(topic.name, ownUid);
+  if (canonicalPeer) return canonicalPeer;
+  const describedPeer = topic.p2pPeerDesc?.()?.user;
+  return typeof describedPeer === 'string' && describedPeer.startsWith('usr') && describedPeer !== ownUid
+    ? describedPeer
+    : null;
+}
+
 export function getConversations() {
   return getTinode().then(async (tinode) => {
     const me = tinode.getMeTopic();
-    me.onSubsUpdated = () => window.dispatchEvent(new Event('tinode:contacts-updated'));
-    me.onMetaSub = () => window.dispatchEvent(new Event('tinode:contacts-updated'));
-    await me.subscribe({ desc: {}, sub: { limit: 100 } });
-    const contacts = [];
-    me.contacts((topic) => { if (topic.getType() === 'p2p') contacts.push(topic); });
+    me.onSubsUpdated = () => {
+      if (!loadingMeSubscriptions && conversationMetadataLoads === 0 && meSubscriptionsLoaded) {
+        window.dispatchEvent(new Event('tinode:contacts-updated'));
+      }
+    };
+    me.onContactUpdate = (what) => {
+      if (what === 'msg') window.dispatchEvent(new CustomEvent('tinode:contacts-updated', { detail: { what } }));
+    };
+    if (!meSubscriptionsLoaded && !meSubscriptionsPromise) {
+      meSubscriptionsPromise = (async () => {
+        loadingMeSubscriptions = true;
+        if (!me.isSubscribed()) {
+          await me.subscribe();
+        }
+        await me.getMeta({ what: 'sub', sub: { limit: 100 } });
+        meSubscriptionsLoaded = true;
+      })().finally(() => {
+        loadingMeSubscriptions = false;
+        meSubscriptionsPromise = null;
+      });
+    }
+    if (meSubscriptionsPromise) await meSubscriptionsPromise;
+    const contactsByName = new Map();
+    // Tinode stores P2P subscriptions under canonical `p2p...` names, while
+    // the `me` metadata response may instead expose the peer's `usr...` alias.
+    // Collect both formats: the alias is what me.contacts() recognizes and
+    // the canonical topic is needed for older stored conversations.
+    me.contacts((topic) => {
+      if (topic.name?.startsWith('usr') && topic.name !== currentUserId && topic.getType?.() === 'p2p') {
+        contactsByName.set(topic.name, topic);
+      }
+    });
+    tinode.mapTopics((topic) => {
+      if (topic.name?.startsWith('p2p')
+        || (topic.name?.startsWith('usr') && topic.name !== currentUserId && topic.getType?.() === 'p2p')) {
+        contactsByName.set(topic.name, topic);
+      }
+    });
+    const contacts = [...contactsByName.values()];
     const items = await Promise.all(contacts.map(async (topic) => {
-      const peerUid = topic.name.startsWith('usr')
-        ? topic.name
-        : peerUidFromP2pName(topic.name, currentUserId);
-      if (!peerUid) return null;
-      const identity = await apiRequest(API_BASE.messaging, `/api/messages/identity/by-tinode/${encodeURIComponent(peerUid)}`).catch(() => null);
-      if (!identity) return null;
-      const messages = [];
-      topic.messages((message) => messages.push(message));
-      const lastMessage = messages.at(-1);
+      const peerUid = peerUidForTopic(topic, currentUserId);
+      let identity = null;
+      if (peerUid) {
+        if (identitiesByUid.has(peerUid)) {
+          identity = await identitiesByUid.get(peerUid);
+        } else {
+          const identityRequest = apiRequest(API_BASE.messaging, `/api/messages/identity/by-tinode/${encodeURIComponent(peerUid)}`)
+            .catch((error) => {
+              // An unlinked legacy Tinode identity must not hide every other chat.
+              // Fail visibly for real service/network errors, but keep this topic on 404.
+              if (error.status === 404) return null;
+              identitiesByUid.delete(peerUid);
+              throw error;
+            });
+          identitiesByUid.set(peerUid, identityRequest);
+          identity = await identityRequest;
+        }
+      }
+      const lastMessage = topic.latestMessage?.();
+      const title = [identity?.first_name, identity?.last_name].filter(Boolean).join(' ')
+        || topic.p2pPeerDesc?.()?.public?.fn
+        || 'Пользователь';
       return {
-        id: identity?.user_id || peerUid,
-        participant_id: identity?.user_id || peerUid,
+        id: identity?.user_id || peerUid || topic.name,
+        participant_id: identity?.user_id || peerUid || topic.name,
         tinode_uid: peerUid,
         tinode_topic: topic.name,
-        title: [identity.first_name, identity.last_name].filter(Boolean).join(' ') || 'Пользователь',
+        title,
         unread_count: topic.unread || 0,
         last_message_at: topic.touched,
         last_message: lastMessage ? { text: messageText(lastMessage.content), seq: lastMessage.seq } : null,
@@ -166,13 +267,92 @@ export async function getConversation(peerUid, handlers = {}) {
     title = [mapping.first_name, mapping.last_name].filter(Boolean).join(' ');
   } else if (String(peerUid).startsWith('usr')) {
     // A Tinode `usr...` identifier is a one-to-one topic alias; SDK resolves it to p2p.
+    if (peerUid === currentUserId) throw new Error('Нельзя открыть диалог с собственной учётной записью.');
     tinodeUid = peerUid;
+  } else if (String(peerUid).startsWith('p2p')) {
+    const resolvedPeer = peerUidFromP2pName(peerUid, currentUserId);
+    // Newer canonical names encode both UIDs; legacy P2P names may not.
+    // Keep legacy topics addressable by their actual Tinode topic name.
+    tinodeUid = resolvedPeer || peerUid;
   }
   const topic = tinode.getTopic(tinodeUid);
   topic.onData = (message) => handlers.onData?.(message, topic);
   topic.onMetaDesc = (message) => handlers.onMetaDesc?.(message, topic);
-  await topic.subscribe({ desc: {}, data: { since: 0, limit: 100 } });
-  return { topic, messages: collectMessages(topic), peer: topic.p2pPeerDesc?.(), title };
+  topic.onInfo = (info) => handlers.onInfo?.(info, topic);
+  topic.onMetaSub = (subscription) => handlers.onMetaSub?.(subscription, topic);
+  // Subscribing may synchronously update the `me` topic's contact list. Suppress
+  // that local update while opening metadata so it cannot recursively refresh
+  // conversations and hammer the identity endpoint.
+  conversationMetadataLoads += 1;
+  try {
+    await topic.subscribe();
+    // Read only the most recent page on open; older messages are fetched on demand.
+    const peerUid = peerUidForTopic(topic, currentUserId);
+    await topic.getMeta({
+      what: 'desc sub data',
+      desc: {},
+      sub: peerUid ? { user: peerUid } : { limit: 1 },
+      data: { limit: INITIAL_MESSAGE_LIMIT },
+    });
+  } finally {
+    conversationMetadataLoads -= 1;
+  }
+  activeTopics.set(topic.name, topic);
+  return {
+    topic,
+    messages: collectMessages(topic).slice(-INITIAL_MESSAGE_LIMIT),
+    peer: topic.p2pPeerDesc?.(),
+    title,
+  };
+}
+
+export async function loadEarlierMessages(topic, beforeSeq, limit = MESSAGE_PAGE_SIZE) {
+  const before = Number(beforeSeq);
+  if (!Number.isInteger(before) || before <= 1) return { messages: [], hasEarlier: false };
+  await topic.getMeta({ what: 'data', data: { before, limit } });
+  const older = collectMessages(topic).filter((message) => message.seq < before);
+  const messages = older.slice(-limit);
+  return { messages, hasEarlier: messages.length === limit && messages[0].seq > 1 };
+}
+
+export function getPeerReadSequence(topic) {
+  if (!topic) return 0;
+  const peerUid = peerUidForTopic(topic, currentUserId);
+  const peerDescription = topic.p2pPeerDesc?.();
+  const subscriptions = [];
+  topic.subscribers?.((subscription, uid) => {
+    if (uid !== currentUserId && subscription?.user !== currentUserId) {
+      subscriptions.push({ uid, subscription });
+    }
+  });
+
+  // Tinode's P2P metadata can be indexed by the peer UID or by the canonical
+  // P2P topic name, depending on which SDK path populated the topic cache.
+  // Prefer an explicit peer match, then its P2P descriptor, then the only
+  // non-self subscription on a one-to-one topic.
+  const matchingSubscription = subscriptions.find(({ uid, subscription }) =>
+    uid === peerUid || subscription?.user === peerUid,
+  )?.subscription;
+  const fallbackSubscription = subscriptions.length === 1 ? subscriptions[0].subscription : null;
+  const readSequences = [matchingSubscription?.read, peerDescription?.read, fallbackSubscription?.read]
+    .map(Number)
+    .filter((sequence) => Number.isFinite(sequence) && sequence > 0);
+  return readSequences.length ? Math.max(...readSequences) : 0;
+}
+
+export function isMessageReadByPeer(topic, messageSeq) {
+  const sequence = Number(messageSeq);
+  if (!topic || !Number.isInteger(sequence) || sequence <= 0) return false;
+  // Tinode's P2P users map may use the canonical topic name rather than the
+  // peer UID. msgReadCount handles that cache layout and excludes our own UID.
+  if (typeof topic.msgReadCount === 'function') return topic.msgReadCount(sequence) > 0;
+  return getPeerReadSequence(topic) >= sequence;
+}
+
+export function deactivateConversation(topic) {
+  if (!topic || activeTopics.get(topic.name) !== topic) return;
+  activeTopics.delete(topic.name);
+  if (topic.isSubscribed?.()) topic.leaveDelayed(false, 1000);
 }
 
 export async function getTinodePeerForUser(userId) {
@@ -206,12 +386,15 @@ function collectMessages(topic) {
 }
 
 export async function markMessagesRead(topic) {
-  const highest = collectMessages(topic).reduce((max, message) => Math.max(max, message.seq || 0), 0);
+  const highest = topic.maxMsgSeq?.() || collectMessages(topic).reduce((max, message) => Math.max(max, message.seq || 0), 0);
   if (highest) topic.noteRead(highest);
 }
 
 export async function sendMessage(topic, text, file = null) {
   const tinode = await getTinode();
+  if (!topic?.name || !topic.isSubscribed?.()) {
+    throw new Error('Диалог отключён от сервера. Выберите диалог ещё раз и повторите отправку.');
+  }
   let content = text;
   let attachments;
   if (file) {
@@ -228,9 +411,28 @@ export async function sendMessage(topic, text, file = null) {
     content = { txt: text || file.name, fmt: [{ at: -1, key: 0, len: 1 }], ent: [entity] };
     attachments = [ref];
   }
-  if (attachments) return tinode.publishMessage(tinode.createMessage(topic.name, content, false), attachments);
-  const result = await tinode.publish(topic.name, content, false);
-  return result;
+  try {
+    const response = attachments
+      ? await topic.publishMessage(tinode.createMessage(topic.name, content, false))
+      : await topic.publish(content);
+    // Topic.publishMessage in the installed SDK catches publish failures and
+    // resolves undefined after marking its local message as failed.
+    if (!response) {
+      const timeout = new Error('Сервер чата не подтвердил отправку. Проверьте, появилось ли сообщение, прежде чем отправлять его повторно.');
+      timeout.code = 504;
+      timeout.deliveryUnknown = true;
+      throw timeout;
+    }
+    return response;
+  } catch (error) {
+    if (error?.code === 504 || error?.message === 'timeout') {
+      const timeout = new Error('Сервер чата не подтвердил отправку вовремя. Проверьте, появилось ли сообщение, прежде чем отправлять его повторно.');
+      timeout.code = 504;
+      timeout.deliveryUnknown = true;
+      throw timeout;
+    }
+    throw error;
+  }
 }
 
 export async function attachmentBlobUrl(ref) {

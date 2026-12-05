@@ -6,6 +6,10 @@ import {
   getCurrentTinodeUserId,
   getTinodePeerForUser,
   downloadAttachment,
+  deactivateConversation,
+  getPeerReadSequence,
+  isMessageReadByPeer,
+  loadEarlierMessages,
   markMessagesRead,
   sendMessage,
 } from '../src/services/chat.js';
@@ -18,6 +22,8 @@ let selectedConversation = null;
 let selectedTopic = null;
 let activeFilter = 'all';
 let conversationRequestId = 0;
+let hasEarlierMessages = false;
+let loadingEarlierMessages = false;
 const MAX_ATTACHMENT_BYTES = 8 * 1024 * 1024;
 const ALLOWED_ATTACHMENT_TYPES = new Set(['image/jpeg', 'image/png', 'image/gif', 'image/webp', 'application/pdf', 'text/plain']);
 const ALLOWED_ATTACHMENT_EXTENSIONS = /\.(?:jpe?g|png|gif|webp|pdf|txt)$/i;
@@ -155,6 +161,8 @@ function renderMessage(message) {
   const element = document.createElement('article');
   const currentUid = getCurrentTinodeUserId();
   element.className = `message-bubble${message.from === currentUid ? ' message-bubble--own' : ''}`;
+  element.dataset.seq = String(message.seq || '');
+  if (message._failed) element.classList.add('message-bubble--failed');
   const paragraph = document.createElement('p');
   paragraph.textContent = messageText(message.content);
   element.append(paragraph);
@@ -195,18 +203,18 @@ function renderMessage(message) {
   time.textContent = formatMessageTime(message.ts);
   meta.append(time);
   if (message.from === currentUid) {
-    const peer = selectedTopic.p2pPeerDesc?.();
     const check = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
     check.setAttribute('viewBox', '0 0 12 12');
     check.setAttribute('aria-hidden', 'true');
     check.classList.add('message-check-icon');
-    const read = Number(peer?.read || 0) >= Number(message.seq || Infinity);
+    const read = isMessageReadByPeer(selectedTopic, message.seq);
     check.classList.toggle('message-read', read);
     const firstTick = document.createElementNS('http://www.w3.org/2000/svg', 'path');
     firstTick.setAttribute('d', 'M1.5 6.2 4.1 8.7 9 3.4');
     check.append(firstTick);
     if (read) {
       const secondTick = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+      secondTick.dataset.secondTick = 'true';
       secondTick.setAttribute('d', 'm5.2 7.9 4.8-4.5');
       check.append(secondTick);
     }
@@ -215,18 +223,76 @@ function renderMessage(message) {
   }
   element.append(meta);
   feed.append(element);
+  if (message.from === currentUid && selectedTopic) refreshOwnReadReceipts(selectedTopic);
+}
+
+function scrollToLatest(feed) {
+  requestAnimationFrame(() => { feed.scrollTop = feed.scrollHeight; });
+}
+
+async function loadEarlierHistory(feed, topic) {
+  if (loadingEarlierMessages || !hasEarlierMessages || !topic || feed.scrollTop > 40) return;
+  const firstMessage = $('.message-bubble', feed);
+  const beforeSeq = Number(firstMessage?.dataset.seq || 0);
+  if (!beforeSeq) return;
+  loadingEarlierMessages = true;
+  const oldHeight = feed.scrollHeight;
+  const oldTop = feed.scrollTop;
+  try {
+    const result = await loadEarlierMessages(topic, beforeSeq);
+    hasEarlierMessages = result.hasEarlier;
+    const fragment = document.createDocumentFragment();
+    const previousTopic = selectedTopic;
+    selectedTopic = topic;
+    result.messages.forEach((message) => {
+      renderMessage(message);
+      const element = feed.lastElementChild;
+      if (element) fragment.append(element);
+    });
+    selectedTopic = previousTopic;
+    if (fragment.childNodes.length) {
+      feed.prepend(fragment);
+      feed.scrollTop = oldTop + feed.scrollHeight - oldHeight;
+    }
+  } catch (error) {
+    show(`Не удалось загрузить предыдущие сообщения: ${error.message}`, 'error');
+  } finally {
+    loadingEarlierMessages = false;
+  }
+}
+
+function refreshOwnReadReceipts(topic) {
+  if (!topic || topic !== selectedTopic) return;
+  const readSeq = getPeerReadSequence(topic);
+  $$('.message-bubble--own', $('#message-feed')).forEach((message) => {
+    const read = readSeq >= Number(message.dataset.seq || Infinity)
+      || isMessageReadByPeer(topic, message.dataset.seq);
+    const check = $('.message-check-icon', message);
+    if (!check) return;
+    check.classList.toggle('message-read', read);
+    check.setAttribute('aria-label', read ? 'Прочитано' : 'Отправлено');
+    const secondTick = check.querySelector('[data-second-tick]');
+    if (read && !secondTick) {
+      const path = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+      path.dataset.secondTick = 'true';
+      path.setAttribute('d', 'm5.2 7.9 4.8-4.5');
+      check.append(path);
+    } else if (!read) secondTick?.remove();
+  });
 }
 
 async function openConversation(conversation) {
   selectedConversation = conversation;
   const requestId = ++conversationRequestId;
+  let openingTopic = null;
+  let conversationReady = false;
   renderConversations();
   const feed = $('#message-feed');
   const heading = $('#conversation-heading');
   const name = $('.conversation-heading__name', heading);
   const avatar = $('#conversation-avatar');
   const profileLink = $('#conversation-profile-link');
-  const requestConversation = conversation;
+  deactivateConversation(selectedTopic);
   selectedTopic = null;
   if (name) name.textContent = conversation.title || 'Пользователь';
   if (avatar) avatar.textContent = (conversation.title || 'П').slice(0, 1).toLocaleUpperCase('ru-RU');
@@ -238,21 +304,41 @@ async function openConversation(conversation) {
   if (heading) heading.hidden = false;
   empty(feed, 'Загружаем переписку…');
   try {
-    const result = await getConversation(conversation.tinode_uid || conversation.participant_id, {
-      onData: (message) => {
-        if (requestId !== conversationRequestId) return;
+    const result = await getConversation(conversation.tinode_uid || conversation.tinode_topic || conversation.participant_id, {
+      onData: (message, topic) => {
+        openingTopic = topic;
+        if (requestId !== conversationRequestId || !conversationReady) return;
         if (!message) {
           const messages = [];
           selectedTopic?.messages((item) => messages.push(item));
           feed.replaceChildren();
           messages.forEach(renderMessage);
-        } else renderMessage(message);
-        feed.scrollTop = feed.scrollHeight;
+          scrollToLatest(feed);
+        } else {
+          const wasAtBottom = feed.scrollHeight - feed.scrollTop - feed.clientHeight < 80;
+          renderMessage(message);
+          if (wasAtBottom) scrollToLatest(feed);
+          if (wasAtBottom && message.from !== getCurrentTinodeUserId() && document.visibilityState === 'visible') {
+            void markMessagesRead(topic);
+          }
+        }
       },
-      onMetaDesc: () => renderConversations(),
+      onMetaDesc: (_message, topic) => {
+        renderConversations();
+        refreshOwnReadReceipts(topic);
+      },
+      onInfo: (info, topic) => {
+        if (info.what === 'read' || info.what === 'recv') refreshOwnReadReceipts(topic);
+      },
+      onMetaSub: (_sub, topic) => refreshOwnReadReceipts(topic),
     });
-    if (requestId !== conversationRequestId) return;
+    if (requestId !== conversationRequestId) {
+      deactivateConversation(result.topic);
+      return;
+    }
     selectedTopic = result.topic;
+    conversationReady = true;
+    hasEarlierMessages = result.messages.length >= 30 && result.messages[0]?.seq > 1;
     const conversationTitle = result.title || conversation.title || result.peer?.public?.fn || 'Пользователь';
     if (name) name.textContent = conversationTitle;
     if (avatar) avatar.textContent = conversationTitle.slice(0, 1).toLocaleUpperCase('ru-RU');
@@ -267,24 +353,45 @@ async function openConversation(conversation) {
     feed.replaceChildren();
     result.messages.forEach(renderMessage);
     if (!result.messages.length) empty(feed, 'Напишите первое сообщение.');
-    feed.scrollTop = feed.scrollHeight;
-    await markMessagesRead(result.topic);
-    conversation.unread_count = 0;
-    renderConversations();
+    scrollToLatest(feed);
+    feed.onscroll = () => {
+      void loadEarlierHistory(feed, result.topic);
+      const atBottom = feed.scrollHeight - feed.scrollTop - feed.clientHeight < 80;
+      if (atBottom && document.visibilityState === 'visible') {
+        void markMessagesRead(result.topic);
+        conversation.unread_count = 0;
+        renderConversations();
+      }
+    };
+    if (document.visibilityState === 'visible') {
+      await markMessagesRead(result.topic);
+      conversation.unread_count = 0;
+      renderConversations();
+    }
   } catch (error) {
-    if (requestId !== conversationRequestId) return;
+    if (requestId !== conversationRequestId) {
+      if (openingTopic) deactivateConversation(openingTopic);
+      return;
+    }
     empty(feed, `Не удалось загрузить переписку: ${error.message}`);
   }
 }
 
-async function refreshConversations() {
-  conversations = (await getConversations()).items || [];
+async function refreshConversations({ openSelected = true } = {}) {
+  try {
+    conversations = (await getConversations()).items || [];
+  } catch (error) {
+    show(error.message || 'Не удалось загрузить список диалогов', 'error');
+    return;
+  }
   renderConversations();
   const requestedUid = decodeURIComponent(location.hash.slice(1));
   const requestedConversation = conversations.find((item) =>
     item.id === requestedUid || item.participant_id === requestedUid || item.tinode_uid === requestedUid,
   );
-  if (/^[0-9a-f-]{36}$/i.test(requestedUid) && selectedConversation?.id !== requestedUid) {
+  if (requestedConversation && selectedConversation?.id === requestedConversation.id) {
+    selectedConversation = requestedConversation;
+  } else if (/^[0-9a-f-]{36}$/i.test(requestedUid) && selectedConversation?.id !== requestedUid && openSelected) {
     if (requestedConversation) {
       await openConversation(requestedConversation);
       return;
@@ -293,7 +400,7 @@ async function refreshConversations() {
     const selected = { id: requestedUid, participant_id: requestedUid, tinode_uid: peer.uid, title: peer.title };
     selectedConversation = selected;
     await openConversation(selected);
-  } else if (requestedUid.startsWith('usr') && selectedConversation?.id !== requestedUid) {
+  } else if (requestedUid.startsWith('usr') && selectedConversation?.id !== requestedUid && openSelected) {
     if (requestedConversation) {
       await openConversation(requestedConversation);
       return;
@@ -301,9 +408,9 @@ async function refreshConversations() {
     const selected = { id: requestedUid, participant_id: requestedUid, tinode_uid: requestedUid, title: 'Пользователь' };
     selectedConversation = selected;
     await openConversation(selected);
-  } else if (requestedConversation && selectedConversation?.id !== requestedConversation.id) {
+  } else if (requestedConversation && selectedConversation?.id !== requestedConversation.id && openSelected) {
     await openConversation(requestedConversation);
-  } else if (!selectedConversation && conversations.length) {
+  } else if (!selectedConversation && conversations.length && openSelected) {
     await openConversation(conversations[0]);
   }
 }
@@ -317,7 +424,22 @@ async function start() {
   try {
     await getTinode();
     await refreshConversations();
-    window.addEventListener('tinode:contacts-updated', () => void refreshConversations());
+    window.addEventListener('tinode:contacts-updated', () => void refreshConversations({ openSelected: false }));
+    window.addEventListener('tinode:connection', (event) => {
+      if (event.detail?.connected) void refreshConversations({ openSelected: false });
+      else if (selectedTopic) show('Соединение с чатом потеряно. Переподключаемся…', 'error');
+    });
+    document.addEventListener('visibilitychange', () => {
+      const feed = $('#message-feed');
+      const atBottom = feed && feed.scrollHeight - feed.scrollTop - feed.clientHeight < 80;
+      if (document.visibilityState === 'visible' && atBottom && selectedTopic) {
+        void markMessagesRead(selectedTopic);
+        if (selectedConversation) {
+          selectedConversation.unread_count = 0;
+          renderConversations();
+        }
+      }
+    });
     window.addEventListener('hashchange', () => void refreshConversations());
     if (!selectedConversation && conversations.length === 0 && decodeURIComponent(location.hash.slice(1)).startsWith('usr')) {
       const peerUid = decodeURIComponent(location.hash.slice(1));
@@ -396,7 +518,9 @@ async function start() {
       input.value = '';
       clearAttachment();
     } catch (error) {
-      show(error.message || 'Не удалось отправить сообщение', 'error');
+      show(error.deliveryUnknown
+        ? error.message
+        : error.message || 'Не удалось отправить сообщение', 'error');
     } finally {
       submit.disabled = false;
       input.focus();

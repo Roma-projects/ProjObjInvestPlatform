@@ -36,11 +36,7 @@ import {
 } from '../src/services/moderation.js';
 import { getPublishedListing, getSellerListings, search, searchMap } from '../src/services/search.js';
 import {
-  getConversation,
   getConversations,
-  markMessagesRead,
-  sendMessage,
-  getTinodePeerForUser,
   provisionTinodeAccount,
   getTinode,
   connectNotifications,
@@ -72,7 +68,6 @@ let notificationSocket = null;
 let notificationConnectInProgress = false;
 let notificationReconnectTimer = null;
 let activeNotificationBell = null;
-let activeMessageTopic = null;
 
 async function refreshMessageBadges() {
   const badges = $$('[data-unread-messages]');
@@ -2424,10 +2419,21 @@ function buildFinanceChart(financials) {
   add('path', { d: revenuePath, class: 'finance-chart__line finance-chart__line--revenue' });
   add('path', { d: profitPath, class: 'finance-chart__line finance-chart__line--profit' });
   points.forEach((point, index) => {
-    add('circle', { cx: x(index), cy: y(point.revenue), r: 4, class: 'finance-chart__point finance-chart__point--revenue' })
-      .append(document.createElementNS(svg.namespaceURI, 'title')).textContent = `${point.month}: выручка ${formatMoney(point.revenue)}`;
-    add('circle', { cx: x(index), cy: y(point.profit), r: 4, class: 'finance-chart__point finance-chart__point--profit' })
-      .append(document.createElementNS(svg.namespaceURI, 'title')).textContent = `${point.month}: прибыль ${formatMoney(point.profit)}`;
+    const revenuePoint = add('circle', {
+      cx: x(index), cy: y(point.revenue), r: 4,
+      class: 'finance-chart__point finance-chart__point--revenue',
+    });
+    const revenueTitle = document.createElementNS(svg.namespaceURI, 'title');
+    revenueTitle.textContent = `${point.month}: выручка ${formatMoney(point.revenue)}`;
+    revenuePoint.append(revenueTitle);
+
+    const profitPoint = add('circle', {
+      cx: x(index), cy: y(point.profit), r: 4,
+      class: 'finance-chart__point finance-chart__point--profit',
+    });
+    const profitTitle = document.createElementNS(svg.namespaceURI, 'title');
+    profitTitle.textContent = `${point.month}: прибыль ${formatMoney(point.profit)}`;
+    profitPoint.append(profitTitle);
     add('text', { x: x(index), y: height - padding.bottom + 20, 'text-anchor': 'middle', class: 'finance-chart__axis' }, point.month.slice(0, 7));
   });
   const wrapper = document.createElement('div');
@@ -3550,238 +3556,7 @@ async function loadProfile() {
 }
 
 async function loadMessages() {
-  const app = $('#messages-app');
-  if (!app) return;
-  const list = $('#conversation-list', app);
-  const feed = $('#message-feed', app);
-  const form = $('#message-form', app);
-  const heading = $('#conversation-heading', app);
-  const filterButtons = $$('.conversation-filters [data-chat-filter]', app);
-  let selectedConversation = null;
-  let conversations = [];
-  let activeFilter = 'all';
-
-  const refresh = async () => {
-    conversations = asItems(await getConversations());
-    renderConversations();
-    if (selectedConversation) {
-      const selected = conversations.find((item) => item.id === selectedConversation.id) || selectedConversation;
-      await showConversation(selected, list, feed, form, heading);
-      renderConversations();
-    } else if (conversations.length) {
-      selectedConversation = conversations.find((item) => String(item.id) === listingIdFromHash()) || conversations[0];
-      if (!listingIdFromHash()) location.hash = encodeURIComponent(selectedConversation.id);
-      await showConversation(selectedConversation, list, feed, form, heading);
-      renderConversations();
-    } else {
-      renderEmpty(feed, 'Диалогов пока нет. Откройте объявление и нажмите «Написать».');
-    }
-  };
-
-  const renderConversations = () => {
-    list.replaceChildren();
-    const unreadTotal = conversations.reduce((sum, item) => sum + Number(item.unread_count || 0), 0);
-    const allCount = $('#chat-count-all', app);
-    const unreadCount = $('#chat-count-unread', app);
-    if (allCount) allCount.textContent = String(conversations.length);
-    if (unreadCount) unreadCount.textContent = String(unreadTotal);
-    const visible = conversations.filter((item) => activeFilter === 'all' || Number(item.unread_count || 0) > 0);
-    if (!visible.length) {
-      renderEmpty(list, activeFilter === 'unread' ? 'Непрочитанных диалогов нет.' : 'Диалогов пока нет.');
-      return;
-    }
-    visible.forEach((conversation) => {
-      const button = document.createElement('button');
-      button.type = 'button';
-      button.className = `conversation-link${selectedConversation?.id === conversation.id ? ' is-active' : ''}`;
-      button.dataset.conversationId = conversation.id;
-      const avatar = document.createElement('span');
-      avatar.className = 'conversation-avatar';
-      avatar.textContent = (conversation.title || 'П').trim().slice(0, 1).toLocaleUpperCase('ru-RU');
-      const details = document.createElement('span');
-      details.className = 'conversation-details';
-      const name = document.createElement('span');
-      name.className = 'conversation-title';
-      name.textContent = conversation.title || 'Пользователь';
-      const preview = document.createElement('span');
-      preview.className = 'conversation-preview';
-      preview.textContent = conversation.last_message?.text || 'Новый диалог';
-      details.append(name, preview);
-      button.append(avatar, details);
-      if (Number(conversation.unread_count) > 0) {
-        const unread = document.createElement('span');
-        unread.className = 'conversation-unread';
-        unread.textContent = String(conversation.unread_count);
-        unread.setAttribute('aria-label', `Непрочитанных: ${conversation.unread_count}`);
-        button.append(unread);
-      }
-      button.addEventListener('click', async () => {
-        selectedConversation = conversation;
-        location.hash = encodeURIComponent(conversation.id);
-        await showConversation(conversation, list, feed, form, heading);
-        renderConversations();
-      });
-      list.append(button);
-    });
-  };
-
-  filterButtons.forEach((button) => button.addEventListener('click', () => {
-    activeFilter = button.dataset.chatFilter || 'all';
-    filterButtons.forEach((item) => item.classList.toggle('is-active', item === button));
-    renderConversations();
-  }));
-
-  try {
-    await getTinode();
-    await refresh();
-    window.addEventListener('tinode:contacts-updated', () => void refresh());
-    window.addEventListener('hashchange', () => {
-      const requested = conversations.find((item) => item.id === listingIdFromHash());
-      if (requested) {
-        selectedConversation = requested;
-        void showConversation(requested, list, feed, form, heading);
-        renderConversations();
-      }
-    });
-    const attach = $('#message-attach', app);
-    const fileInput = $('#message-attachment', app);
-    attach?.addEventListener('click', () => fileInput?.click());
-    fileInput?.addEventListener('change', () => {
-      attach.textContent = fileInput.files?.[0]?.name || 'Прикрепить';
-    });
-  } catch (error) {
-    renderEmpty(list, `Не удалось загрузить сообщения: ${error.message}`);
-    renderEmpty(feed, 'Проверьте авторизацию и попробуйте обновить страницу.');
-  }
-}
-
-function renderEmpty(target, text) {
-  const empty = document.createElement('p');
-  empty.className = 'chat-empty';
-  empty.textContent = text;
-  target?.replaceChildren(empty);
-}
-
-function tinodeFileUrl(ref) {
-  if (typeof ref !== 'string' || !ref) return '';
-  return ref.startsWith('/tinode/') ? ref : `/tinode${ref.startsWith('/') ? '' : '/'}${ref}`;
-}
-
-function renderTinodeMessage(message, topic, feed) {
-  if (!message || message._deleted) return;
-  const bubble = document.createElement('article');
-  const own = message.from === (window.currentTinodeUid || getCurrentTinodeUserId());
-  bubble.className = `message-bubble${own ? ' message-bubble--own' : ''}`;
-  const text = document.createElement('p');
-  text.textContent = message.content?.txt || '';
-  bubble.append(text);
-  const attachments = [];
-  if (message.content?.ent) {
-    message.content.ent.forEach((entity) => {
-      if (entity?.tp === 'EX' && entity.data?.ref) attachments.push(entity.data);
-    });
-  }
-  attachments.forEach((attachment) => {
-    const href = tinodeFileUrl(attachment.ref);
-    if (String(attachment.mime || '').startsWith('image/')) {
-      const image = document.createElement('img');
-      image.className = 'message-bubble__attachment';
-      image.alt = attachment.name || 'Вложенное изображение';
-      image.loading = 'lazy';
-      image.src = href;
-      bubble.append(image);
-    } else {
-      const link = document.createElement('a');
-      link.className = 'message-bubble__file';
-      link.href = href;
-      link.target = '_blank';
-      link.rel = 'noopener noreferrer';
-      link.textContent = attachment.name || 'Открыть вложение';
-      bubble.append(link);
-    }
-  });
-  const meta = document.createElement('span');
-  meta.className = 'message-meta';
-  const time = document.createElement('time');
-  time.dateTime = message.ts instanceof Date ? message.ts.toISOString() : String(message.ts || '');
-  const date = message.ts instanceof Date ? message.ts : new Date(message.ts || Date.now());
-  time.textContent = Number.isNaN(date.getTime()) ? '' : date.toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' });
-  meta.append(time);
-  if (own) {
-    const peer = topic.p2pPeerDesc?.();
-    const tick = document.createElement('span');
-    tick.className = peer?.read >= message.seq ? 'message-read' : '';
-    tick.setAttribute('aria-label', peer?.read >= message.seq ? 'Прочитано' : 'Отправлено');
-    tick.textContent = peer?.read >= message.seq ? '✓✓' : '✓';
-    meta.append(tick);
-  }
-  bubble.append(meta);
-  feed.append(bubble);
-}
-
-async function showConversation(conversation, list, feed, form, heading) {
-  if (!conversation?.id) return;
-  form.dataset.participantId = conversation.participant_id || conversation.id;
-  $$('.conversation-link', list).forEach((link) => link.classList.toggle('is-active', link.dataset.conversationId === conversation.id));
-  try {
-    const { topic, messages, title } = await getConversation(conversation.participant_id || conversation.id, {
-      onData: (message, activeTopic) => {
-        if (!message) {
-          const latest = [];
-          activeTopic.messages((item) => latest.push(item));
-          feed.replaceChildren();
-          latest.forEach((item) => renderTinodeMessage(item, activeTopic, feed));
-        } else {
-          renderTinodeMessage(message, activeTopic, feed);
-        }
-        feed.scrollTop = feed.scrollHeight;
-      },
-    });
-    if (heading) {
-      const name = $('.conversation-heading__name', heading);
-      if (name) name.textContent = title || conversation.title || topic.p2pPeerDesc?.()?.public?.fn || 'Пользователь';
-      heading.hidden = false;
-    }
-    feed.replaceChildren();
-    messages.forEach((message) => renderTinodeMessage(message, topic, feed));
-    feed.scrollTop = feed.scrollHeight;
-    activeMessageTopic = topic;
-    await markMessagesRead(topic);
-    conversation.unread_count = 0;
-    void refreshMessageBadges();
-  } catch (error) {
-    feed.replaceChildren(emptyState(`Не удалось загрузить историю: ${error.message}`));
-  }
-}
-
-function bindMessages() {
-  const form = $('#message-form');
-  form?.addEventListener('submit', async (event) => {
-    event.preventDefault();
-    const input = $('textarea, input[name="text"]', form);
-    const text = input?.value.trim();
-    const fileInput = $('#message-attachment');
-    const file = fileInput?.files?.[0] || null;
-    if (!text && !file) return;
-    const button = $('button[type="submit"]', form);
-    if (button) button.disabled = true;
-    try {
-      if (!activeMessageTopic || !form.dataset.participantId) {
-        throw new Error('Сначала выберите диалог.');
-      }
-      await sendMessage(activeMessageTopic, text || '', file);
-      await markMessagesRead(activeMessageTopic);
-      input.value = '';
-      if (fileInput) fileInput.value = '';
-      const attach = $('#message-attach');
-      if (attach) attach.textContent = 'Прикрепить';
-      void refreshMessageBadges();
-    } catch (error) {
-      notify(error.message, 'error');
-    } finally {
-      if (button) button.disabled = false;
-    }
-  });
+  // Conversation UI is owned by /js/messages.js; do not attach a second set of handlers here.
 }
 
 function pageName() {

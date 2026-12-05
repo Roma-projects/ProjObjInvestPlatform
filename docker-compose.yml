@@ -12,7 +12,10 @@ services:
       context: .
       dockerfile: nginx/Dockerfile
     ports:
-      - "${HTTP_PORT:-8080}:8080"
+      # Docker Desktop's IPv6 localhost forwarding can accept connections to
+      # ::1 without forwarding them into the container. Bind locally on IPv4;
+      # clients using localhost will fail over immediately to 127.0.0.1.
+      - "127.0.0.1:${HTTP_PORT:-8080}:8080"
     volumes:
       - public_uploads:/public_uploads:ro
       - auth_avatars:/auth_avatars:ro

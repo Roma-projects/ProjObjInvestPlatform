@@ -120,7 +120,18 @@ function loadTinodeSdk() {
 }
 
 export function getCurrentTinodeUserId() {
+  const authenticatedUid = tinodeClient?.getCurrentUserID?.();
+  if (authenticatedUid) currentUserId = authenticatedUid;
   return currentUserId;
+}
+
+export function isMessageFromCurrentUser(message) {
+  if (typeof message?.from !== 'string' || !message.from) return false;
+  const uid = getCurrentTinodeUserId();
+  return Boolean(uid && (
+    message.from === uid
+    || tinodeClient?.isMe?.(message.from)
+  ));
 }
 
 export async function downloadAttachment(ref) {
@@ -276,7 +287,13 @@ export async function getConversation(peerUid, handlers = {}) {
     tinodeUid = resolvedPeer || peerUid;
   }
   const topic = tinode.getTopic(tinodeUid);
-  topic.onData = (message) => handlers.onData?.(message, topic);
+  const previousOnData = topic.onData;
+  topic.onData = (message) => {
+    // Other UI owners (e.g. the global navigation badge) may also subscribe
+    // to the same cached Tinode topic. Preserve their listener on every open.
+    if (typeof previousOnData === 'function') previousOnData.call(topic, message, topic);
+    handlers.onData?.(message, topic);
+  };
   topic.onMetaDesc = (message) => handlers.onMetaDesc?.(message, topic);
   topic.onInfo = (info) => handlers.onInfo?.(info, topic);
   topic.onMetaSub = (subscription) => handlers.onMetaSub?.(subscription, topic);
@@ -423,13 +440,12 @@ export async function sendMessage(topic, text, file = null, recipientUserId = nu
     attachments = [ref];
   }
   try {
-    // Tinode echoes a normal publish back to its sender. The SDK also routes
-    // the successful publish into this topic's local cache, so accepting both
-    // copies renders one message twice (once from each side of the echo).
-    // Suppress the server echo; the SDK still confirms and caches our own copy.
+    // Keep Tinode's authoritative publish echo so cached/history messages have
+    // the server-assigned sender UID as well as the final sequence. The chat UI
+    // deduplicates the echo against the optimistic local draft by content.
     const response = attachments
-      ? await topic.publishMessage(tinode.createMessage(topic.name, content, true))
-      : await topic.publish(content, true);
+      ? await topic.publishMessage(tinode.createMessage(topic.name, content, false))
+      : await topic.publish(content, false);
     // Topic.publishMessage in the installed SDK catches publish failures and
     // resolves undefined after marking its local message as failed.
     if (!response) {

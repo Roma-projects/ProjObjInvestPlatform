@@ -4,6 +4,7 @@ import {
   getConversations,
   getTinode,
   getCurrentTinodeUserId,
+  isMessageFromCurrentUser,
   getTinodePeerForUser,
   downloadAttachment,
   deactivateConversation,
@@ -176,6 +177,11 @@ function renderMessage(message) {
   if (!feed) return;
   const sequence = String(message.seq || '');
   const isPending = message.seq < 0 || Number(message.seq) >= 0x7fffffff;
+  if (isPending && $$('.message-bubble--pending', feed).some((item) => (
+    item._tinodeMessage === message
+    || (item._tinodeMessage?.from === getCurrentTinodeUserId()
+      && item.querySelector('p')?.textContent === messageText(message.content))
+  ))) return;
   const pendingElement = !isPending
     ? $$('.message-bubble--pending', feed).find((item) => item._tinodeMessage === message)
     : null;
@@ -192,11 +198,13 @@ function renderMessage(message) {
   if (!isPending && Number.isFinite(Number(message.seq)) && Number(message.seq) > 0) {
     const pendingMatch = $$('.message-bubble--pending', feed).find((item) => {
       const draft = item._tinodeMessage;
-      return draft && draft.from === message.from && draft.content === message.content;
+      return draft
+        && draft.from === getCurrentTinodeUserId()
+        && (!message.from || draft.from === message.from)
+        && messageText(draft.content) === messageText(message.content);
     });
     if (pendingMatch) {
       pendingMatch.dataset.seq = sequence;
-      pendingMatch.classList.remove('message-bubble--pending');
       const pendingTime = $('time', pendingMatch);
       pendingTime.dateTime = message.ts instanceof Date ? message.ts.toISOString() : String(message.ts || '');
       pendingTime.textContent = formatMessageTime(message.ts);
@@ -205,6 +213,10 @@ function renderMessage(message) {
       return;
     }
   }
+  // Tinode's no-echo publication confirmation can contain a sequence and
+  // timestamp but no sender. Reconcile it to the optimistic, authenticated
+  // draft above; never render an un-attributed server/cache row as the peer.
+  if (!message.from && !isPending) return;
   if (sequence && !isPending && $$('.message-bubble', feed).some((item) => item.dataset.seq === sequence)) {
     // Tinode can report a cached message and the same sequence again while
     // completing metadata synchronization; each server sequence is one bubble.
@@ -214,8 +226,8 @@ function renderMessage(message) {
   const placeholder = $('.chat-empty', feed);
   placeholder?.remove();
   const element = document.createElement('article');
-  const currentUid = getCurrentTinodeUserId();
-  element.className = `message-bubble${message.from === currentUid ? ' message-bubble--own' : ''}`;
+  const isOwn = isMessageFromCurrentUser(message);
+  element.className = `message-bubble${isOwn ? ' message-bubble--own' : ''}`;
   if (isPending) {
     element.classList.add('message-bubble--pending');
     element._tinodeMessage = message;
@@ -261,7 +273,7 @@ function renderMessage(message) {
   time.dateTime = message.ts instanceof Date ? message.ts.toISOString() : String(message.ts || '');
   time.textContent = formatMessageTime(message.ts);
   meta.append(time);
-  if (message.from === currentUid) {
+  if (isOwn) {
     const check = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
     check.setAttribute('viewBox', '0 0 18 12');
     check.setAttribute('aria-hidden', 'true');
@@ -276,17 +288,17 @@ function renderMessage(message) {
       secondTick.dataset.secondTick = 'true';
       secondTick.setAttribute('d', 'M11 6 13.5 8.5 17.5 4');
       check.append(secondTick);
-  } else if (isPending) {
-    check.dataset.singleTick = 'true';
-    firstTick.dataset.singleTick = 'true';
-    firstTick.setAttribute('d', 'M3 6 6 9 12 3');
+    } else if (isPending) {
+      check.dataset.singleTick = 'true';
+      firstTick.dataset.singleTick = 'true';
+      firstTick.setAttribute('d', 'M3 6 6 9 12 3');
     }
     check.setAttribute('aria-label', read ? 'Прочитано' : 'Отправлено');
     meta.append(check);
   }
   element.append(meta);
   insertMessageBySequence(feed, element, Number(message.seq));
-  if (message.from === currentUid && selectedTopic) refreshOwnReadReceipts(selectedTopic);
+  if (isOwn && selectedTopic) refreshOwnReadReceipts(selectedTopic);
 }
 
 function scrollToLatest(feed) {
@@ -369,19 +381,10 @@ async function openConversation(conversation) {
         if (!message) {
           const messages = [];
           selectedTopic?.messages((item) => messages.push(item));
-          $$('.message-bubble--pending', feed).forEach((item) => {
-            const sequence = item.dataset.seq;
-            if (sequence && sequence !== '0' && Number(sequence) < 0x7fffffff) {
-              item.classList.remove('message-bubble--pending');
-            } else {
-              item.remove();
-            }
-          });
           const emptyFeed = $('.chat-empty', feed);
           if (messages.length) emptyFeed?.remove();
           messages
             .sort((first, second) => Number(first.seq) - Number(second.seq))
-            .filter((item) => Number(item.seq) < 0x7fffffff)
             .forEach(renderMessage);
           refreshOwnReadReceipts(selectedTopic);
           scrollToLatest(feed);
@@ -389,7 +392,7 @@ async function openConversation(conversation) {
           const wasAtBottom = feed.scrollHeight - feed.scrollTop - feed.clientHeight < 80;
           renderMessage(message);
           if (wasAtBottom) scrollToLatest(feed);
-          if (wasAtBottom && message.from !== getCurrentTinodeUserId() && document.visibilityState === 'visible') {
+          if (wasAtBottom && !isMessageFromCurrentUser(message) && document.visibilityState === 'visible') {
             void markMessagesRead(topic);
           }
         }
@@ -584,11 +587,28 @@ async function start() {
     }
     const submit = $('button[type="submit"]', event.currentTarget);
     submit.disabled = true;
+    const pendingMessage = {
+      seq: 0x7fffffff + (Date.now() % 1000000),
+      from: getCurrentTinodeUserId(),
+      ts: new Date(),
+      content: text || file?.name || '',
+    };
+    renderMessage(pendingMessage);
     try {
-      await sendMessage(selectedTopic, text, file, selectedConversation?.participant_id);
+      const response = await sendMessage(selectedTopic, text, file, selectedConversation?.participant_id);
+      const confirmedSequence = Number(response.params?.seq || response.seq);
+      if (Number.isSafeInteger(confirmedSequence) && confirmedSequence > 0) {
+        renderMessage({ ...pendingMessage, seq: confirmedSequence, ts: response.ts || pendingMessage.ts });
+      }
       input.value = '';
       clearAttachment();
     } catch (error) {
+      const pending = $$('.message-bubble--pending', $('#message-feed'))
+        .find((item) => item._tinodeMessage === pendingMessage);
+      if (pending && !error.deliveryUnknown && !error.deliveryConfirmed) {
+        pending.classList.add('message-bubble--failed');
+        pending.classList.remove('message-bubble--pending');
+      }
       if (error.deliveryConfirmed) {
         input.value = '';
         clearAttachment();

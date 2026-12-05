@@ -20,6 +20,22 @@
 .listing .page-head { margin-bottom: 14px; }
 .page-head__bell { margin-left: auto; color: var(--color-dark); }
 
+.listing-guest-layout { grid-template-columns: minmax(0, 1fr); }
+.listing--guest { min-width: 0; }
+.listing-guest-layout > .content { grid-column: 1 / -1; }
+.listing-guest-pending .layout { grid-template-columns: minmax(0, 1fr); }
+.listing-guest-pending .sidebar { display: none; }
+.listing-guest-pending .content a,
+.listing-guest-pending .content button { pointer-events: none; }
+.listing-guest-brand {
+  display: inline-flex;
+  align-items: center;
+  margin-bottom: 18px;
+  color: var(--color-primary);
+  font: 700 18px/1.2 var(--font-display);
+}
+.listing--guest .page-head__bell { display: none; }
+
 /* ==========================================================================
    Верх: карточка объявления + продавец
    ========================================================================== */

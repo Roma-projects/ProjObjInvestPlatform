@@ -50,7 +50,7 @@ function messageText(content) {
 function profileUrl(conversation) {
   const userId = conversation?.participant_id || conversation?.id;
   return /^[0-9a-f-]{36}$/i.test(String(userId || ''))
-    ? `public-profile.html#${encodeURIComponent(userId)}`
+    ? `public-profile.html?id=${encodeURIComponent(userId)}`
     : null;
 }
 
@@ -99,6 +99,7 @@ function renderConversations() {
     const button = document.createElement('button');
     button.type = 'button';
     button.className = `conversation-link${selectedConversation?.id === conversation.id ? ' is-active' : ''}`;
+    button.dataset.participantId = String(conversation.participant_id || conversation.id || '');
     const avatar = document.createElement('span');
     avatar.className = 'conversation-avatar';
     avatar.textContent = (conversation.title || 'П').slice(0, 1).toLocaleUpperCase('ru-RU');

@@ -140,7 +140,7 @@ function notificationDescription(item) {
 
 function notificationDestination(item) {
   if (item.type === 'message.new') return 'messages.html';
-  if (item.payload?.listing_id) return `listing.html#${encodeURIComponent(item.payload.listing_id)}`;
+  if (item.payload?.listing_id) return listingUrl(item.payload.listing_id);
   return '';
 }
 
@@ -455,9 +455,14 @@ function localizedStatus(status) {
 
 function listingIdFromHash() {
   try {
-    const value = decodeURIComponent(location.hash.slice(1));
+    const queryId = new URLSearchParams(location.search).get('id');
+    const value = queryId || decodeURIComponent(location.hash.slice(1));
     return /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(value) ? value : '';
   } catch { return ''; }
+}
+
+function listingUrl(id) {
+  return `listing.html?id=${encodeURIComponent(id)}`;
 }
 
 function isNewListingRoute() {
@@ -529,6 +534,74 @@ function setIconText(item, text) {
   else item.append(document.createTextNode(text));
 }
 
+function createCatalogCard(item) {
+  const card = document.createElement('article');
+  card.className = 'card';
+
+  const image = document.createElement('div');
+  image.className = 'card__image placeholder';
+  image.setAttribute('role', 'img');
+  image.setAttribute('aria-label', 'Фото объявления');
+
+  const body = document.createElement('div');
+  body.className = 'card__body';
+  const title = document.createElement('h2');
+  title.className = 'card__title';
+  const price = document.createElement('p');
+  price.className = 'card__price';
+  const meta = document.createElement('ul');
+  meta.className = 'card__meta';
+  for (const [icon, label] of [
+    ['/assets/icons/circle-check.svg', 'Проверка'],
+    ['/assets/icons/local.svg', 'Город'],
+    ['/assets/icons/post.svg', 'Категория'],
+  ]) {
+    const row = document.createElement('li');
+    const iconWrap = document.createElement('span');
+    iconWrap.className = 'icon icon--15';
+    iconWrap.setAttribute('aria-hidden', 'true');
+    const iconImage = document.createElement('img');
+    iconImage.src = icon;
+    iconImage.alt = '';
+    iconImage.setAttribute('aria-hidden', 'true');
+    iconWrap.append(iconImage);
+    row.append(iconWrap, document.createTextNode(` ${label}`));
+    meta.append(row);
+  }
+  const more = document.createElement('a');
+  more.className = 'card__more';
+  more.append(document.createTextNode('Подробнее '));
+  const arrow = document.createElement('span');
+  arrow.className = 'icon icon--12';
+  arrow.setAttribute('aria-hidden', 'true');
+  const arrowImage = document.createElement('img');
+  arrowImage.src = '/assets/icons/arrow.svg';
+  arrowImage.alt = '';
+  arrowImage.setAttribute('aria-hidden', 'true');
+  arrow.append(arrowImage);
+  more.append(arrow);
+  body.append(title, price, meta, more);
+
+  const favorite = document.createElement('button');
+  favorite.className = 'card__fav heart';
+  favorite.type = 'button';
+  favorite.setAttribute('aria-label', 'Добавить в избранное');
+  favorite.setAttribute('aria-pressed', 'false');
+  const heart = document.createElement('span');
+  heart.className = 'icon icon--24';
+  heart.setAttribute('aria-hidden', 'true');
+  const heartImage = document.createElement('img');
+  heartImage.src = '/assets/icons/heart.svg';
+  heartImage.alt = '';
+  heartImage.setAttribute('aria-hidden', 'true');
+  heart.append(heartImage);
+  favorite.append(heart);
+
+  card.append(image, body, favorite);
+  setCardDetails(card, item);
+  return card;
+}
+
 function setCardDetails(card, item) {
   const id = item.listing_id || item.id;
   card.dataset.listingId = id || '';
@@ -539,7 +612,7 @@ function setCardDetails(card, item) {
   setIconText(meta[1], item.location?.city || 'Город не указан');
   setIconText(meta[2], displayEnum(item.business_type) || 'Другое');
   const more = $('.card__more', card);
-  if (more && id) more.href = `listing.html#${encodeURIComponent(id)}`;
+  if (more && id) more.href = listingUrl(id);
   const image = item.main_photo || item.photos?.[0];
   placeImage($('.card__image', card), image);
   const favorite = $('.card__fav', card);
@@ -583,7 +656,6 @@ function collectCatalogFilters(form) {
 async function loadCatalog(form, append = false) {
   const container = $('.cards');
   if (!container) return;
-  catalogTemplate ||= $('.card', container)?.cloneNode(true) || null;
   if (!append) {
     currentCatalogFilters = collectCatalogFilters(form);
     catalogCursor = null;
@@ -598,15 +670,12 @@ async function loadCatalog(form, append = false) {
     const items = asItems(result);
     catalogCursor = result?.next_cursor || null;
     catalogItems = append ? [...catalogItems, ...items] : items;
-    const template = catalogTemplate;
     if (!append) container.replaceChildren();
     if (!items.length && !append) {
       container.append(emptyState('По этим фильтрам бизнес не найден. Измените параметры поиска.'));
-    } else if (template) {
+    } else {
       items.forEach((item) => {
-        const card = template.cloneNode(true);
-        setCardDetails(card, item);
-        container.append(card);
+        container.append(createCatalogCard(item));
       });
     }
     let more = $('.miero-load-more');
@@ -671,7 +740,7 @@ function selectCatalogMapItem(item, marker) {
 
 async function openListingFromMap() {
   if (!selectedMapListingId) return;
-  const destination = `listing.html#${encodeURIComponent(selectedMapListingId)}`;
+  const destination = listingUrl(selectedMapListingId);
   if (getAccessToken()) {
     try {
       await me();
@@ -681,18 +750,7 @@ async function openListingFromMap() {
       setAccessToken(null);
     }
   }
-  const authenticated = await restoreSession().catch(() => false);
-  if (authenticated) {
-    try {
-      await me();
-      location.href = destination;
-      return;
-    } catch {
-      setAccessToken(null);
-    }
-  }
-  sessionStorage.setItem('mieroventure.redirect', destination);
-  location.href = 'login.html';
+  location.href = destination;
 }
 
 async function loadCatalogMap(filters = {}, fitMap = false) {
@@ -796,7 +854,77 @@ async function applyModeratorCatalogNavigation() {
   }
 }
 
+function createListingCardTemplate() {
+  const card = document.createElement('article');
+  card.className = 'listing';
+  const image = document.createElement('div');
+  image.className = 'listing__image placeholder';
+  image.setAttribute('role', 'img');
+  image.setAttribute('aria-label', 'Фото объявления');
+  const main = document.createElement('div');
+  main.className = 'listing__main';
+  const title = document.createElement('h3');
+  title.className = 'listing__title';
+  const meta = document.createElement('ul');
+  meta.className = 'listing__meta';
+  for (const iconName of ['local', 'post']) {
+    const row = document.createElement('li');
+    const icon = document.createElement('span');
+    icon.className = 'icon icon--15';
+    icon.setAttribute('aria-hidden', 'true');
+    const image = document.createElement('img');
+    image.src = `/assets/icons/${iconName}.svg`;
+    image.alt = '';
+    image.setAttribute('aria-hidden', 'true');
+    icon.append(image);
+    row.append(icon);
+    meta.append(row);
+  }
+  const price = document.createElement('p');
+  price.className = 'listing__price';
+  main.append(title, meta, price);
+  const description = document.createElement('div');
+  description.className = 'listing__desc';
+  const descriptionTitle = document.createElement('p');
+  descriptionTitle.className = 'listing__desc-title';
+  descriptionTitle.textContent = 'Краткое описание';
+  const descriptionText = document.createElement('p');
+  descriptionText.className = 'listing__desc-text';
+  description.append(descriptionTitle, descriptionText);
+  const aside = document.createElement('div');
+  aside.className = 'listing__aside';
+  const top = document.createElement('div');
+  top.className = 'listing__top';
+  const status = document.createElement('span');
+  status.className = 'status';
+  const favorite = document.createElement('button');
+  favorite.className = 'listing__fav';
+  favorite.type = 'button';
+  favorite.setAttribute('aria-label', 'Убрать из избранного');
+  const heart = document.createElement('span');
+  heart.className = 'icon icon--24';
+  heart.setAttribute('aria-hidden', 'true');
+  const heartImage = document.createElement('img');
+  heartImage.src = '/assets/icons/heart-filled.svg';
+  heartImage.alt = '';
+  heartImage.setAttribute('aria-hidden', 'true');
+  heart.append(heartImage);
+  favorite.append(heart);
+  top.append(status, favorite);
+  const info = document.createElement('div');
+  info.className = 'listing__info';
+  const check = document.createElement('p');
+  check.className = 'listing__check';
+  const date = document.createElement('p');
+  date.className = 'listing__date';
+  info.append(check, date);
+  aside.append(top, info);
+  card.append(image, main, description, aside);
+  return card;
+}
+
 function listingCardFrom(item, template, favoriteMode = false, destination = 'listing') {
+  template ||= createListingCardTemplate();
   const card = template.cloneNode(true);
   const id = item.listing_id || item.id;
   card.dataset.listingId = id || '';
@@ -821,7 +949,7 @@ function listingCardFrom(item, template, favoriteMode = false, destination = 'li
   const href = destination === 'draft'
     ? `create-listing.html#${encodeURIComponent(id)}`
     : destination === 'listing' && id
-      ? `listing.html#${encodeURIComponent(id)}`
+      ? listingUrl(id)
       : '';
   if (moreLink && href) {
     moreLink.dataset.href = href;
@@ -845,14 +973,9 @@ function listingCardFrom(item, template, favoriteMode = false, destination = 'li
   const favorite = $('.listing__fav', card);
   if (favorite) {
     updateIconFavorite(favorite, favoriteMode || favoriteIds().includes(String(id)));
-    favorite.addEventListener('click', (event) => {
-      event.preventDefault();
-      event.stopPropagation();
-      const active = !favoriteIds().includes(String(id));
-      saveFavorite(id, active);
-      updateIconFavorite(favorite, active);
-      if (favoriteMode && !active) card.remove();
-    });
+    favorite.dataset.listingId = String(id || '');
+    favorite.dataset.favoriteMode = String(favoriteMode);
+    favorite.hidden = !favoriteMode;
   }
   $('.listing__menu', card)?.setAttribute('hidden', '');
   return card;
@@ -861,18 +984,27 @@ function listingCardFrom(item, template, favoriteMode = false, destination = 'li
 async function loadFavorites() {
   const container = $('.listings');
   const ids = favoriteIds();
-  const template = $('.listing', container || document);
-  if (!container || !template) return;
+  if (!container) return;
+  const template = createListingCardTemplate();
   container.replaceChildren();
   if (!ids.length) {
     container.append(emptyState('В избранном пока нет объявлений.', 'Открыть каталог', 'catalog.html'));
     return;
   }
   try {
-    const rows = await Promise.all(ids.map((id) => getPublishedListing(id).catch(() => null)));
-    const found = rows.filter(Boolean);
+    const results = await Promise.all(ids.map(async (id) => {
+      try {
+        return { id, item: await getPublishedListing(id) };
+      } catch (error) {
+        if (error.status === 404) return { id, missing: true };
+        throw error;
+      }
+    }));
+    const missingIds = results.filter((result) => result.missing).map((result) => result.id);
+    missingIds.forEach((id) => saveFavorite(id, false));
+    const found = results.filter((result) => result.item).map((result) => result.item);
     if (!found.length) {
-      container.append(emptyState('Сохранённые объявления больше не доступны.', 'Открыть каталог', 'catalog.html'));
+      container.append(emptyState('В избранном пока нет доступных объявлений.', 'Открыть каталог', 'catalog.html'));
       return;
     }
     found.forEach((item) => container.append(listingCardFrom(item, template, true)));
@@ -884,7 +1016,7 @@ async function loadFavorites() {
 async function loadOwnListings() {
   const container = $('.my-listings .listings') || $('.profile .listings');
   if (!container) return [];
-  const template = $('.listing', container);
+  const template = $('.listing', container) || createListingCardTemplate();
   container.replaceChildren(emptyState('Загрузка объявлений…'));
   try {
     const result = await getListings();
@@ -943,7 +1075,7 @@ async function loadOwnListings() {
       }
       if (template) container.append(card);
     });
-    const inputs = $$('[name="listing-status"]');
+    const inputs = $$('[name="listing-status"], [name="ads-status"]');
     const applyStatusFilter = () => {
       const checked = inputs.find((input) => input.checked);
       const filter = checked?.id || 'l-all';
@@ -951,7 +1083,8 @@ async function loadOwnListings() {
         const status = card.dataset.status;
         card.hidden = filter === 'l-moderation' ? !['on_moderation', 'processing'].includes(status)
           : filter === 'l-active' ? status !== 'published'
-            : filter === 'l-archive' ? !['rejected', 'withdrawn'].includes(status)
+            : filter === 'l-archive' || filter === 'f-archive' ? !['rejected', 'withdrawn', 'removed', 'blocked'].includes(status)
+              : filter === 'f-active' ? status !== 'published'
               : false;
       });
     };
@@ -2457,6 +2590,8 @@ function formatCompactMoney(value) {
 }
 
 async function loadListingDetail() {
+  const listingPage = $('[data-listing-page]');
+  listingPage?.setAttribute('aria-busy', 'true');
   const titleNode = $('.summary__title');
   if (titleNode) titleNode.textContent = 'Загрузка объявления…';
   const addressNode = $('.summary__address');
@@ -2478,10 +2613,20 @@ async function loadListingDetail() {
   renderDetailTab('tab-staff', [emptyState('Загрузка объявления…')]);
   $$('.stats__item').forEach((row) => { row.hidden = true; });
   const id = listingIdFromHash();
-  if (!id) return notify('Откройте объявление из каталога, чтобы посмотреть его карточку.', 'error');
+  if (!id) {
+    const message = 'В ссылке не указан корректный ID объявления.';
+    ['tab-main', 'tab-location', 'tab-equipment', 'tab-finance', 'tab-staff'].forEach((tab) => {
+      renderDetailTab(tab, [emptyState(message, 'Открыть каталог', 'catalog.html')]);
+    });
+    if (titleNode) titleNode.textContent = 'Объявление не найдено';
+    document.title = 'Объявление не найдено — MieroVenture';
+    listingPage?.setAttribute('aria-busy', 'false');
+    return notify(message, 'error');
+  }
   try {
     const item = await getPublishedListing(id);
     const title = item.business_name || 'Бизнес на продаже';
+    document.title = `${title} — MieroVenture`;
     const city = item.location?.city || item.city || '';
     const address = [city, item.location?.street || item.street, item.location?.house || item.house].filter(Boolean).join(', ');
     $('.summary__title')?.replaceChildren(document.createTextNode(title));
@@ -2534,12 +2679,12 @@ async function loadListingDetail() {
     if (sellerRole) sellerRole.textContent = displayEnum(item.seller_status) || 'Продавец';
     const sellerProfile = $('.seller__profile-link');
     if (sellerProfile && item.seller_id) {
-      sellerProfile.href = `public-profile.html#${encodeURIComponent(item.seller_id)}`;
+      sellerProfile.href = `public-profile.html?id=${encodeURIComponent(item.seller_id)}`;
       sellerProfile.hidden = false;
     }
     const sellerAvatarLink = $('.seller__avatar-link');
     if (sellerAvatarLink && item.seller_id) {
-      sellerAvatarLink.href = `public-profile.html#${encodeURIComponent(item.seller_id)}`;
+      sellerAvatarLink.href = `public-profile.html?id=${encodeURIComponent(item.seller_id)}`;
       sellerAvatarLink.hidden = false;
     }
     $('.seller__seen')?.remove();
@@ -2567,6 +2712,8 @@ async function loadListingDetail() {
       favorite.dataset.listingId = id;
       updateIconFavorite(favorite, favoriteIds().includes(String(id)));
     }
+    if (isListingGuestView()) applyListingGuestView();
+    listingPage?.setAttribute('aria-busy', 'false');
     if (getAccessToken()) {
       me().then((viewer) => {
         loadedUser = viewer;
@@ -2592,14 +2739,23 @@ async function loadListingDetail() {
       }).catch(() => {});
     }
   } catch (error) {
-    notify(error.message, 'error');
+    const message = error.status === 404
+      ? 'Объявление не найдено или уже снято с публикации.'
+      : `Не удалось загрузить объявление: ${error.message}`;
+    ['tab-main', 'tab-location', 'tab-equipment', 'tab-finance', 'tab-staff'].forEach((tab) => {
+      renderDetailTab(tab, [emptyState(message, 'Вернуться в каталог', 'catalog.html')]);
+    });
+    if (titleNode) titleNode.textContent = 'Объявление не найдено';
+    document.title = 'Объявление не найдено — MieroVenture';
+    listingPage?.setAttribute('aria-busy', 'false');
+    notify(message, 'error');
   }
 }
 
 async function loadPublicProfile() {
   const root = $('[data-public-profile]');
   if (!root) return;
-  const sellerId = decodeURIComponent(location.hash.slice(1));
+  const sellerId = new URLSearchParams(location.search).get('id') || decodeURIComponent(location.hash.slice(1));
   if (!sellerId) {
     root.append(emptyState('Профиль продавца не указан.', 'Перейти в каталог', 'catalog.html'));
     root.setAttribute('aria-busy', 'false');
@@ -2651,7 +2807,7 @@ async function loadPublicProfile() {
     items.forEach((item) => {
       const card = document.createElement('a');
       card.className = 'public-profile__listing';
-      card.href = `listing.html#${encodeURIComponent(item.listing_id)}`;
+      card.href = listingUrl(item.listing_id);
       const image = document.createElement('span');
       image.className = 'public-profile__listing-image';
       placeImage(image, item.main_photo || item.photos?.[0]);
@@ -3491,6 +3647,8 @@ function applyProfile(user) {
 
 async function loadProfile() {
   const profileRoot = $('main.profile');
+  const listingContainer = $('.profile .listings');
+  listingContainer?.replaceChildren(emptyState('Загрузка объявлений…'));
   $$('.hero__name, .hero__user h1, .profile__name').forEach((element) => { element.textContent = 'Загрузка профиля…'; });
   $$('.hero__contacts a').forEach((element) => { element.hidden = true; });
   if ($('.about__text')) $('.about__text').textContent = '';
@@ -3564,6 +3722,14 @@ function pageName() {
 }
 
 function bindGlobalUi() {
+  document.addEventListener('click', (event) => {
+    const avatar = event.target.closest('#conversation-list .conversation-avatar');
+    const userId = avatar?.closest('.conversation-link')?.dataset.participantId;
+    if (!avatar || !/^[0-9a-f-]{36}$/i.test(String(userId || ''))) return;
+    event.preventDefault();
+    event.stopImmediatePropagation();
+    location.href = `public-profile.html?id=${encodeURIComponent(userId)}`;
+  }, true);
   document.addEventListener('click', async (event) => {
     const editProfile = event.target.closest('[data-edit-profile]');
     if (!editProfile) return;
@@ -3620,6 +3786,12 @@ function bindGlobalUi() {
   document.addEventListener('click', (event) => {
     const favorite = event.target.closest('.card__fav, .listing__fav, .summary__fav, .business-offer__favorite');
     if (favorite) {
+      event.preventDefault();
+      event.stopPropagation();
+      if (pageName() === 'listing.html' && !loadedUser) {
+        location.href = 'registration.html';
+        return;
+      }
       const card = favorite.closest('[data-listing-id]');
       const id = favorite.dataset.listingId || card?.dataset.listingId;
       if (!id) {
@@ -3629,6 +3801,12 @@ function bindGlobalUi() {
       const active = !favoriteIds().includes(String(id));
       saveFavorite(id, active);
       updateIconFavorite(favorite, active);
+      if (!active && (favorite.dataset.favoriteMode === 'true' || pageName() === 'favorites.html')) {
+        card?.remove();
+        if (!$('[data-listing-id]', $('.favorites .listings'))) {
+          $('.favorites .listings')?.replaceChildren(emptyState('В избранном пока нет объявлений.', 'Открыть каталог', 'catalog.html'));
+        }
+      }
     }
   });
   const logoutLink = $('[data-logout]');
@@ -3865,7 +4043,7 @@ async function bindHome() {
       placeImage($('.business-offer__photo', card), item.main_photo || item.photos?.[0]);
       const more = $('.business-offer__details', card);
       if (more) {
-        const destination = `listing.html#${encodeURIComponent(item.listing_id)}`;
+        const destination = listingUrl(item.listing_id);
         more.dataset.authDestination = destination;
         more.dataset.homeAuthenticated = String(Boolean(homeUser));
         more.href = homeUser ? destination : 'login.html';
@@ -3971,6 +4149,7 @@ const protectedPages = new Set([
   'profile.html',
   'my-listings.html',
   'create-listing.html',
+  'listing.html',
   'moderation-queue.html',
   'moderation-detail.html',
   'blacklist.html',
@@ -3978,8 +4157,63 @@ const protectedPages = new Set([
   'messages.html',
 ]);
 
+function isListingGuestView() {
+  return pageName() === 'listing.html' && !loadedUser;
+}
+
+function applyListingGuestView() {
+  if (!isListingGuestView()) return;
+  const layout = $('.layout');
+  layout?.classList.add('listing-guest-layout');
+  $('.sidebar', layout)?.remove();
+  const main = $('.content', layout);
+  if (!main) return;
+  main.classList.add('listing--guest');
+  let brand = $('.listing-guest-brand', main);
+  if (!brand) {
+    brand = document.createElement('a');
+    brand.className = 'listing-guest-brand';
+    brand.href = 'index.html';
+    brand.textContent = 'MieroVenture';
+    brand.setAttribute('aria-label', 'MieroVenture — главная');
+    main.prepend(brand);
+  }
+
+  const listingId = listingIdFromHash();
+  const registrationUrl = listingId
+    ? `registration.html?redirect=${encodeURIComponent(listingUrl(listingId))}`
+    : 'registration.html';
+  const gate = (element) => {
+    if (!element) return;
+    element.dataset.registrationGate = registrationUrl;
+    if (element.matches('a')) element.href = registrationUrl;
+  };
+  $$('.summary__fav, .seller__btn, .pager__btn, .listing-guest-action').forEach(gate);
+  if (main.dataset.registrationGateBound !== 'true') {
+    main.dataset.registrationGateBound = 'true';
+    main.addEventListener('click', (event) => {
+      const action = event.target.closest('.listing--guest button, .listing--guest a:not([href^="#"]), .seller button, .seller a:not([href^="#"])');
+      if (!action || action === brand) return;
+      event.preventDefault();
+      event.stopPropagation();
+      location.href = action.dataset.registrationGate || registrationUrl;
+    }, true);
+  }
+  const favorite = $('.summary__fav');
+  if (favorite) favorite.dataset.listingId = listingIdFromHash();
+  let action = $('.listing-guest-action');
+  if (!action) {
+    action = document.createElement('a');
+    action.className = 'seller__btn seller__btn--primary listing-guest-action';
+    action.textContent = 'Зарегистрироваться, чтобы связаться с продавцом';
+    $('.seller')?.append(action);
+  }
+  gate(action);
+}
+
 async function start() {
   const page = pageName();
+  if (page === 'listing.html') document.documentElement.classList.add('listing-guest-pending');
   let activeUser = loadedUser;
   let userResolved = Boolean(activeUser);
   if (protectedPages.has(page)) {
@@ -3990,17 +4224,21 @@ async function start() {
     }
     userResolved = true;
     if (!activeUser) {
-      if (page !== 'messages.html') {
+      if (page === 'listing.html') {
+        document.documentElement.classList.remove('listing-guest-pending');
+        applyListingGuestView();
+      } else if (page !== 'messages.html') {
         location.replace('index.html');
         return;
       }
     } else {
       loadedUser = activeUser;
+      if (page === 'listing.html') document.documentElement.classList.remove('listing-guest-pending');
     }
   }
 
   bindGlobalUi();
-  if (!userResolved && page !== 'public-profile.html') activeUser = await resolveCurrentUser().catch(() => null);
+  if (!userResolved && page !== 'public-profile.html' && !isListingGuestView()) activeUser = await resolveCurrentUser().catch(() => null);
   if (activeUser) {
     loadedUser = activeUser;
     if (page !== 'messages.html') {
@@ -4008,12 +4246,11 @@ async function start() {
       void refreshMessageBadges();
     }
   }
-  if (page !== 'public-profile.html') await initializeNotificationCenter(activeUser);
+  if (page !== 'public-profile.html' && !isListingGuestView()) await initializeNotificationCenter(activeUser);
   registerAuthForms();
   await applyModeratorCatalogNavigation();
   bindCatalog();
   bindCreateListing();
-  if (page !== 'messages.html') bindMessages();
 
   if (page === 'index.html') bindHome();
   if (page === 'favorites.html') loadFavorites();

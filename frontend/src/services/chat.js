@@ -343,9 +343,8 @@ export function getPeerReadSequence(topic) {
 export function isMessageReadByPeer(topic, messageSeq) {
   const sequence = Number(messageSeq);
   if (!topic || !Number.isInteger(sequence) || sequence <= 0) return false;
-  // Tinode's P2P users map may use the canonical topic name rather than the
-  // peer UID. msgReadCount handles that cache layout and excludes our own UID.
-  if (typeof topic.msgReadCount === 'function') return topic.msgReadCount(sequence) > 0;
+  // Do not use msgReadCount here: it counts every cached subscription, and a
+  // local/self subscription can otherwise make an outgoing message look read.
   return getPeerReadSequence(topic) >= sequence;
 }
 

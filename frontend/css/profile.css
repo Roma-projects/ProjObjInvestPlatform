@@ -267,6 +267,11 @@
   display: none;
 }
 
+.profile:has(#f-active:checked) .listing[data-status]:not([data-status="published"]),
+.profile:has(#f-archive:checked) .listing[data-status="published"] {
+  display: none;
+}
+
 .listings {
   display: grid;
   gap: 14px;

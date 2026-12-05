@@ -356,6 +356,22 @@
   flex: 0 0 50px;
 }
 
+.messages-page .conversation-profile-link {
+  display: block;
+  flex: 0 0 50px;
+  border-radius: 50%;
+}
+
+.messages-page .conversation-profile-link[hidden] {
+  display: none;
+}
+
+.messages-page .conversation-heading .conversation-avatar--image {
+  background-position: center;
+  background-size: cover;
+  color: transparent;
+}
+
 .messages-page .message-feed {
   display: flex;
   min-height: 280px;
@@ -447,6 +463,69 @@
   gap: 20px;
   padding: 0 14px 14px;
   border-top: 0;
+}
+
+.messages-page .message-input-area {
+  display: flex;
+  min-width: 0;
+  flex: 1;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.messages-page .message-attachment-preview {
+  display: flex;
+  width: fit-content;
+  max-width: 100%;
+  min-height: 30px;
+  align-items: center;
+  gap: 7px;
+  padding: 4px 9px;
+  border: 1px solid var(--color-muted);
+  border-radius: 8px;
+  background: var(--color-surface);
+  color: var(--color-dark);
+  font: 10px/1.3 var(--font-mono);
+}
+
+.messages-page .message-attachment-preview[hidden] {
+  display: none;
+}
+
+.messages-page .message-attachment-preview img {
+  width: 15px;
+  height: 15px;
+  flex: 0 0 15px;
+  opacity: .8;
+}
+
+.messages-page .message-attachment-preview__name {
+  max-width: min(42vw, 280px);
+  overflow: hidden;
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.messages-page .message-attachment-preview__size {
+  flex: 0 0 auto;
+  color: var(--color-primary);
+  white-space: nowrap;
+}
+
+.messages-page .message-attachment-preview button {
+  display: grid;
+  width: 18px;
+  height: 18px;
+  flex: 0 0 18px;
+  place-items: center;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+  color: var(--color-primary);
+  cursor: pointer;
+  font: 16px/1 var(--font-mono);
 }
 
 .messages-page .message-compose {

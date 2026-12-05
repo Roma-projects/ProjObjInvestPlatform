@@ -17,6 +17,40 @@ let conversations = [];
 let selectedConversation = null;
 let selectedTopic = null;
 let activeFilter = 'all';
+let conversationRequestId = 0;
+const MAX_ATTACHMENT_BYTES = 8 * 1024 * 1024;
+const ALLOWED_ATTACHMENT_TYPES = new Set(['image/jpeg', 'image/png', 'image/gif', 'image/webp', 'application/pdf', 'text/plain']);
+const ALLOWED_ATTACHMENT_EXTENSIONS = /\.(?:jpe?g|png|gif|webp|pdf|txt)$/i;
+
+function isAllowedAttachment(file) {
+  const type = file.type.toLowerCase();
+  return ALLOWED_ATTACHMENT_EXTENSIONS.test(file.name)
+    && (!type || ALLOWED_ATTACHMENT_TYPES.has(type));
+}
+
+function messageText(content) {
+  if (typeof content === 'string') return content;
+  const value = content?.txt;
+  if (typeof value === 'string') return value;
+  if (Array.isArray(value)) return value.map((part) => typeof part === 'string' ? part : part?.text || '').join('');
+  if (value && typeof value === 'object') {
+    if (typeof value.text === 'string') return value.text;
+    if (typeof value.txt === 'string') return value.txt;
+    if (Array.isArray(value.blocks)) return value.blocks.map((block) => block?.text || '').join('\n');
+  }
+  return '';
+}
+
+function profileUrl(conversation) {
+  const userId = conversation?.participant_id || conversation?.id;
+  return /^[0-9a-f-]{36}$/i.test(String(userId || ''))
+    ? `public-profile.html#${encodeURIComponent(userId)}`
+    : null;
+}
+
+function formatFileSize(size) {
+  return size < 1024 * 1024 ? `${Math.max(1, Math.round(size / 1024))} КБ` : `${(size / (1024 * 1024)).toFixed(1)} МБ`;
+}
 
 function show(text, type = 'info') {
   let toast = $('.miero-toast');
@@ -82,7 +116,7 @@ function renderConversations() {
     previewRow.className = 'conversation-row';
     const preview = document.createElement('span');
     preview.className = 'conversation-preview';
-    preview.textContent = conversation.last_message?.text || 'Новый диалог';
+    preview.textContent = messageText(conversation.last_message?.content ? conversation.last_message.content : { txt: conversation.last_message?.text }) || 'Новый диалог';
     previewRow.append(preview);
     detail.append(titleRow, previewRow);
     button.append(avatar, detail);
@@ -122,7 +156,7 @@ function renderMessage(message) {
   const currentUid = getCurrentTinodeUserId();
   element.className = `message-bubble${message.from === currentUid ? ' message-bubble--own' : ''}`;
   const paragraph = document.createElement('p');
-  paragraph.textContent = message.content?.txt || '';
+  paragraph.textContent = messageText(message.content);
   element.append(paragraph);
   for (const entity of message.content?.ent || []) {
     if (entity?.tp !== 'EX' || !entity.data?.ref) continue;
@@ -185,18 +219,28 @@ function renderMessage(message) {
 
 async function openConversation(conversation) {
   selectedConversation = conversation;
+  const requestId = ++conversationRequestId;
   renderConversations();
   const feed = $('#message-feed');
   const heading = $('#conversation-heading');
   const name = $('.conversation-heading__name', heading);
   const avatar = $('#conversation-avatar');
+  const profileLink = $('#conversation-profile-link');
+  const requestConversation = conversation;
+  selectedTopic = null;
   if (name) name.textContent = conversation.title || 'Пользователь';
   if (avatar) avatar.textContent = (conversation.title || 'П').slice(0, 1).toLocaleUpperCase('ru-RU');
+  const href = profileUrl(conversation);
+  if (profileLink) {
+    if (href) profileLink.href = href;
+    profileLink.hidden = !href;
+  }
   if (heading) heading.hidden = false;
   empty(feed, 'Загружаем переписку…');
   try {
     const result = await getConversation(conversation.tinode_uid || conversation.participant_id, {
       onData: (message) => {
+        if (requestId !== conversationRequestId) return;
         if (!message) {
           const messages = [];
           selectedTopic?.messages((item) => messages.push(item));
@@ -207,10 +251,19 @@ async function openConversation(conversation) {
       },
       onMetaDesc: () => renderConversations(),
     });
+    if (requestId !== conversationRequestId) return;
     selectedTopic = result.topic;
     const conversationTitle = result.title || conversation.title || result.peer?.public?.fn || 'Пользователь';
     if (name) name.textContent = conversationTitle;
     if (avatar) avatar.textContent = conversationTitle.slice(0, 1).toLocaleUpperCase('ru-RU');
+    const peerPhoto = result.peer?.public?.photo;
+    if (avatar && typeof peerPhoto === 'string' && /^\/public\/avatars\/[a-f0-9]{32}\.png$/.test(peerPhoto)) {
+      avatar.style.backgroundImage = `url("${peerPhoto}")`;
+      avatar.classList.add('conversation-avatar--image');
+    } else if (avatar) {
+      avatar.style.backgroundImage = '';
+      avatar.classList.remove('conversation-avatar--image');
+    }
     feed.replaceChildren();
     result.messages.forEach(renderMessage);
     if (!result.messages.length) empty(feed, 'Напишите первое сообщение.');
@@ -219,6 +272,7 @@ async function openConversation(conversation) {
     conversation.unread_count = 0;
     renderConversations();
   } catch (error) {
+    if (requestId !== conversationRequestId) return;
     empty(feed, `Не удалось загрузить переписку: ${error.message}`);
   }
 }
@@ -283,12 +337,44 @@ async function start() {
 
   const fileInput = $('#message-attachment');
   const attachButton = $('#message-attach');
+  const attachmentPreview = $('#message-attachment-preview');
+  const attachmentName = $('.message-attachment-preview__name');
+  const attachmentSize = $('.message-attachment-preview__size');
+  const clearAttachment = () => {
+    if (fileInput) fileInput.value = '';
+    if (attachmentPreview) attachmentPreview.hidden = true;
+    if (attachmentName) attachmentName.textContent = '';
+    if (attachmentSize) attachmentSize.textContent = '';
+    attachButton?.setAttribute('aria-label', 'Прикрепить фото или лёгкий файл');
+    if (attachButton) attachButton.removeAttribute('title');
+  };
   attachButton?.addEventListener('click', () => fileInput?.click());
+  $('#message-attachment-remove')?.addEventListener('click', clearAttachment);
   fileInput?.addEventListener('change', () => {
+    const file = fileInput.files?.[0];
+    if (!file) {
+      clearAttachment();
+      return;
+    }
+    const mime = file.type.toLowerCase();
+    const typeAllowed = ALLOWED_ATTACHMENT_EXTENSIONS.test(file.name)
+      && (!mime || ALLOWED_ATTACHMENT_TYPES.has(mime));
+    if (!typeAllowed) {
+      clearAttachment();
+      show('Можно прикрепить только изображение (JPG, PNG, GIF, WebP), PDF или TXT.', 'error');
+      return;
+    }
+    if (file.size > MAX_ATTACHMENT_BYTES) {
+      clearAttachment();
+      show('Размер вложения не должен превышать 8 МБ.', 'error');
+      return;
+    }
+    if (attachmentName) attachmentName.textContent = file.name;
+    if (attachmentSize) attachmentSize.textContent = formatFileSize(file.size);
+    if (attachmentPreview) attachmentPreview.hidden = false;
     if (attachButton) {
-      const filename = fileInput.files?.[0]?.name;
-      attachButton.setAttribute('aria-label', filename ? `Прикрепить файл: ${filename}` : 'Прикрепить файл');
-      attachButton.title = filename || '';
+      attachButton.setAttribute('aria-label', `Изменить вложение: ${file.name}`);
+      attachButton.title = file.name;
     }
   });
 
@@ -299,16 +385,16 @@ async function start() {
     const text = input.value.trim();
     const file = fileInput?.files?.[0] || null;
     if (!text && !file) return;
+    if (file && (file.size > MAX_ATTACHMENT_BYTES || !isAllowedAttachment(file))) {
+      show(file.size > MAX_ATTACHMENT_BYTES ? 'Размер вложения не должен превышать 8 МБ.' : 'Этот тип файла нельзя прикрепить.', 'error');
+      return;
+    }
     const submit = $('button[type="submit"]', event.currentTarget);
     submit.disabled = true;
     try {
       await sendMessage(selectedTopic, text, file);
       input.value = '';
-      if (fileInput) fileInput.value = '';
-      if (attachButton) {
-        attachButton.setAttribute('aria-label', 'Прикрепить файл');
-        attachButton.removeAttribute('title');
-      }
+      clearAttachment();
     } catch (error) {
       show(error.message || 'Не удалось отправить сообщение', 'error');
     } finally {

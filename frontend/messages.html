@@ -122,7 +122,9 @@
         </aside>
         <section class="messages-main" aria-label="Текущий диалог">
           <header id="conversation-heading" class="conversation-heading" hidden>
-            <span id="conversation-avatar" class="conversation-avatar" aria-hidden="true">П</span>
+            <a id="conversation-profile-link" class="conversation-profile-link" href="#" aria-label="Открыть профиль собеседника">
+              <span id="conversation-avatar" class="conversation-avatar" aria-hidden="true">П</span>
+            </a>
             <div>
               <h2 class="conversation-heading__name">Выберите диалог</h2>
               <p>Личные сообщения</p>
@@ -131,10 +133,18 @@
           <div id="message-feed" class="message-feed" aria-live="polite"></div>
           <form id="message-form" class="message-form">
             <label class="visually-hidden" for="message-text">Сообщение</label>
-            <div class="message-compose">
-              <textarea id="message-text" name="text" rows="2" maxlength="5000" placeholder="Напишите сообщение…"></textarea>
-              <input id="message-attachment" type="file" accept="image/*,.pdf,.txt,.doc,.docx" hidden>
-              <button type="button" id="message-attach" aria-label="Прикрепить файл"><img src="/assets/icons/attach.svg" alt="" aria-hidden="true"><span class="visually-hidden">Прикрепить</span></button>
+            <div class="message-input-area">
+              <div id="message-attachment-preview" class="message-attachment-preview" aria-live="polite" hidden>
+                <img src="/assets/icons/attach.svg" alt="" aria-hidden="true">
+                <span class="message-attachment-preview__name"></span>
+                <span class="message-attachment-preview__size"></span>
+                <button type="button" id="message-attachment-remove" aria-label="Убрать вложение">×</button>
+              </div>
+              <div class="message-compose">
+                <textarea id="message-text" name="text" rows="2" maxlength="5000" placeholder="Напишите сообщение…"></textarea>
+                <input id="message-attachment" type="file" accept="image/jpeg,image/png,image/gif,image/webp,application/pdf,text/plain" hidden>
+                <button type="button" id="message-attach" aria-label="Прикрепить фото или лёгкий файл"><img src="/assets/icons/attach.svg" alt="" aria-hidden="true"><span class="visually-hidden">Прикрепить</span></button>
+              </div>
             </div>
             <button type="submit" aria-label="Отправить"><img src="/assets/icons/send.svg" alt="" aria-hidden="true"><span class="visually-hidden">Отправить</span></button>
           </form>

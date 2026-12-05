@@ -6,6 +6,22 @@ let tinodeClient;
 let tinodeReady;
 let currentUserId;
 let tinodeApiKey;
+const MAX_ATTACHMENT_BYTES = 8 * 1024 * 1024;
+const ALLOWED_ATTACHMENT_TYPES = new Set(['image/jpeg', 'image/png', 'image/gif', 'image/webp', 'application/pdf', 'text/plain']);
+const ALLOWED_ATTACHMENT_EXTENSIONS = /\.(?:jpe?g|png|gif|webp|pdf|txt)$/i;
+
+function messageText(content) {
+  if (typeof content === 'string') return content;
+  const value = content?.txt;
+  if (typeof value === 'string') return value;
+  if (Array.isArray(value)) return value.map((part) => typeof part === 'string' ? part : part?.text || '').join('');
+  if (value && typeof value === 'object') {
+    if (typeof value.text === 'string') return value.text;
+    if (typeof value.txt === 'string') return value.txt;
+    if (Array.isArray(value.blocks)) return value.blocks.map((block) => block?.text || '').join('\n');
+  }
+  return '';
+}
 
 export function getTinode() {
   if (!tinodeReady) {
@@ -131,7 +147,7 @@ export function getConversations() {
         title: [identity.first_name, identity.last_name].filter(Boolean).join(' ') || 'Пользователь',
         unread_count: topic.unread || 0,
         last_message_at: topic.touched,
-        last_message: lastMessage ? { text: lastMessage.content?.txt || '', seq: lastMessage.seq } : null,
+        last_message: lastMessage ? { text: messageText(lastMessage.content), seq: lastMessage.seq } : null,
       };
     }));
     const visible = items.filter(Boolean);
@@ -199,6 +215,11 @@ export async function sendMessage(topic, text, file = null) {
   let content = text;
   let attachments;
   if (file) {
+    if (file.size > MAX_ATTACHMENT_BYTES) throw new Error('Размер вложения не должен превышать 8 МБ.');
+    const mime = file.type.toLowerCase();
+    if (!ALLOWED_ATTACHMENT_EXTENSIONS.test(file.name) || (mime && !ALLOWED_ATTACHMENT_TYPES.has(mime))) {
+      throw new Error('Можно прикрепить только изображение (JPG, PNG, GIF, WebP), PDF или TXT.');
+    }
     const ref = await tinode.getLargeFileHelper().upload(file);
     const entity = {
       tp: 'EX',

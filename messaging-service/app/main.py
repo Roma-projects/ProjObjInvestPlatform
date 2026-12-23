@@ -11,6 +11,7 @@ from fastapi import FastAPI
 from app.config import get_settings
 from app.store import close_store, init_store
 from app.api import router as messaging_router, tinode_router
+from shared.observability import instrument_app
 
 settings = get_settings()
 logging.basicConfig(
@@ -41,6 +42,7 @@ app = FastAPI(
     version="0.1.0",
     lifespan=lifespan,
 )
+instrument_app(app, settings.service_name)
 
 @app.get("/health")
 async def health() -> dict:

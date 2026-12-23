@@ -5,6 +5,7 @@ from contextlib import asynccontextmanager
 from fastapi import FastAPI
 
 from app.consumer import consumer
+from shared.observability import instrument_app
 
 
 @asynccontextmanager
@@ -15,6 +16,7 @@ async def lifespan(_app: FastAPI):
 
 
 app = FastAPI(title="Analytic Scripts", lifespan=lifespan)
+instrument_app(app, "analytic-scripts")
 
 
 @app.get("/health")

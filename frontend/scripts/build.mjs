@@ -7,7 +7,6 @@ const frontendRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), 
 const outputDir = path.join(frontendRoot, 'dist');
 const runtimeEntries = ['assets', 'css', 'js', 'src', 'vendor'];
 const ignoredDirectories = new Set(['.git', 'design-reference', 'dist', 'node_modules']);
-const deferredRoutes = new Set(['analytics.html']);
 const ignoredSchemes = /^(?:https?:|mailto:|tel:|data:|javascript:|blob:|\/\/)/i;
 
 async function* filesUnder(directory) {
@@ -36,7 +35,6 @@ async function assertReferenceExists(sourceFile, reference) {
   const target = localTarget(sourceFile, reference);
   if (!target) return;
   const relativeTarget = path.relative(frontendRoot, target).replaceAll('\\', '/');
-  if (deferredRoutes.has(relativeTarget)) return;
   if (relativeTarget.startsWith('../') || path.isAbsolute(relativeTarget)) {
     throw new Error(`Ссылка выходит за каталог фронтенда: ${reference} (${path.relative(frontendRoot, sourceFile)})`);
   }
@@ -85,7 +83,6 @@ async function main() {
   }
 
   console.log(`Frontend build complete: ${htmlFiles.length} HTML pages, ${cssFiles.length} stylesheets, ${jsFiles.length} JavaScript files → ${path.relative(frontendRoot, outputDir)}`);
-  console.log(`Deferred route links allowed for future implementation: ${[...deferredRoutes].join(', ')}`);
 }
 
 main().catch((error) => {

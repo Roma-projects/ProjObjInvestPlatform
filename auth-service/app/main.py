@@ -15,6 +15,7 @@ from app.routers import identity as identity_router
 from app.routers import internal as internal_router
 from app.rabbitmq.moderation_consumer import moderation_consumer
 from app.rabbitmq.publisher import publisher as auth_publisher
+from shared.observability import instrument_app
 
 settings = get_settings()
 
@@ -53,6 +54,7 @@ app = FastAPI(
     version="0.1.0",
     lifespan=lifespan,
 )
+instrument_app(app, settings.service_name)
 
 @app.exception_handler(AppError)
 async def app_error_handler(_request: Request, exc: AppError) -> JSONResponse:

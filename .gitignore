@@ -1,5 +1,6 @@
 # Local configuration and secrets stay out of Git; commit only *.env.example templates.
 .env
+monitoring/alertmanager_webhook_token
 .env.*
 **/.env
 **/.env.*

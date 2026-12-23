@@ -16,6 +16,7 @@ from app.rabbitmq.results_consumer import results_consumer
 from app.rabbitmq.moderation_consumer import moderation_consumer
 from app.routers import business_listings as business_listings_router
 from app.services.business_listing_service import run_outbox_dispatcher
+from shared.observability import instrument_app
 
 settings = get_settings()
 logging.basicConfig(
@@ -55,6 +56,7 @@ app = FastAPI(
     version="0.1.0",
     lifespan=lifespan,
 )
+instrument_app(app, settings.service_name)
 
 @app.get("/health")
 async def health() -> dict:

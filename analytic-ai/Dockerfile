@@ -2,6 +2,7 @@
 # Собирает изолированный контейнер AI-аналитики с её собственными Python-зависимостями.
 FROM python:3.11-slim
 WORKDIR /app
+COPY shared/shared ./shared
 COPY analytic-ai/requirements.txt ./requirements.txt
 RUN --mount=type=cache,target=/root/.cache/pip pip install -r requirements.txt
 COPY analytic-ai/app ./app

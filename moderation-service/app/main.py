@@ -11,6 +11,7 @@ from app.rabbitmq.consumer import consumer
 from app.rabbitmq.publisher import publisher
 from app.routers import moderation as moderation_router
 from app.services.outbox import run_outbox_dispatcher
+from shared.observability import instrument_app
 
 settings = get_settings()
 logging.basicConfig(
@@ -38,6 +39,7 @@ async def lifespan(app: FastAPI):
 
 
 app = FastAPI(title="Moderation Service", version="1.0.0", lifespan=lifespan)
+instrument_app(app, settings.service_name)
 
 
 @app.get("/health")

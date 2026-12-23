@@ -39,6 +39,18 @@ class ModerationService:
         case.decision_reason = body.reason
         case.decision_by = moderator_id
         case.decided_at = now
+        case_snapshot = dict(case.listing_snapshot or {})
+        history = list(case_snapshot.get("moderation_history", []))
+        history.append({
+            "review_correlation_id": case_snapshot.get("review_correlation_id"),
+            "status": case.status,
+            "decision": body.verdict,
+            "decision_reason": body.reason,
+            "decision_by": str(moderator_id),
+            "decided_at": now.isoformat(),
+        })
+        case_snapshot["moderation_history"] = history
+        case.listing_snapshot = case_snapshot
         if body.verdict == "approve":
             case.status = "approved"
             case.verification_level = (
@@ -80,6 +92,7 @@ class ModerationService:
                 "user_id": str(case.seller_id),
                 "user_safe_reason": reason,
                 "moderator_id": str(moderator_id),
+                "review_correlation_id": (case.listing_snapshot or {}).get("review_correlation_id"),
             },
         ))
         await self.session.flush()

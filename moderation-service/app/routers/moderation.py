@@ -71,7 +71,8 @@ async def get_case(
     _moderator: dict = Depends(require_moderator),
     session: AsyncSession = Depends(get_db),
 ) -> ModerationCaseRead:
-    case = await session.get(ModerationCase, case_id)
+    statement = select(ModerationCase).where(ModerationCase.id == case_id)
+    case = await session.scalar(statement)
     if case is None:
         raise HTTPException(status_code=404, detail="Moderation case not found")
     return _case_read(case)

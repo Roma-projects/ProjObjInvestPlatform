@@ -247,12 +247,51 @@ class BusinessListingService:
             raise HTTPException(status_code=404, detail="Listing not found")
         return row
 
+    async def begin_edit(self, user_id: UUID, listing_id: UUID) -> BusinessListingResponse:
+        row = await self.get(user_id, listing_id)
+        if row.status not in {"published", "on_moderation", "processing"}:
+            raise HTTPException(status_code=409, detail="Only active or under-review listings can start a new edit")
+        was_public = row.status == "published"
+        row.status = "draft"
+        reports = dict(row.analytics_results or {})
+        reports["requires_re_review"] = True
+        reports["review_correlation_id"] = str(uuid.uuid4())
+        reports.pop("completion_event_queued", None)
+        reports.pop("removal_event_queued", None)
+        row.analytics_results = reports
+        if was_public:
+            self.session.add(OutboxEvent(routing_key="listing.removed", payload={
+                "event": "listing.removed", "listing_id": str(row.id), "user_id": str(row.user_id),
+            }))
+        await self.session.flush()
+        await self.session.refresh(
+            row, attribute_names=["id", "status", "verification_status", "created_at", "updated_at"]
+        )
+        return to_response(row)
+
     async def update_draft(self, user_id: UUID, listing_id: UUID, body: BusinessListingDraft) -> BusinessListingResponse:
         row = await self.get(user_id, listing_id)
-        if row.status != "draft":
-            raise HTTPException(status_code=409, detail="Only draft listings can be edited")
-        for key, value in _field_values(body).items():
-            setattr(row, key, value)
+        if row.status not in {"draft", "published"}:
+            raise HTTPException(status_code=409, detail="Only draft or published listings can be edited")
+        was_published = row.status == "published"
+        fields = body.model_fields_set
+        values = _field_values(body)
+        for key, value in values.items():
+            if key in fields:
+                setattr(row, key, value)
+        if was_published:
+            # Unpublish the prior approved snapshot before any edited fields can
+            # be sent through the public catalog again.
+            row.status = "draft"
+            reports = dict(row.analytics_results or {})
+            reports["requires_re_review"] = True
+            reports["review_correlation_id"] = str(uuid.uuid4())
+            reports.pop("completion_event_queued", None)
+            reports.pop("removal_event_queued", None)
+            row.analytics_results = reports
+            self.session.add(OutboxEvent(routing_key="listing.removed", payload={
+                "event": "listing.removed", "listing_id": str(row.id), "user_id": str(row.user_id),
+            }))
         await self.session.flush()
         await self.session.refresh(row, attribute_names=["id", "status", "verification_status", "created_at", "updated_at"])
         return to_response(row)
@@ -387,8 +426,15 @@ class BusinessListingService:
 
     async def delete_draft(self, user_id: UUID, listing_id: UUID) -> None:
         row = await self.get(user_id, listing_id)
+        if row.status == "published":
+            row.status = "withdrawn"
+            self.session.add(OutboxEvent(routing_key="listing.removed", payload={
+                "event": "listing.removed", "listing_id": str(row.id), "user_id": str(row.user_id),
+            }))
+            await self.session.flush()
+            return
         if row.status != "draft":
-            raise HTTPException(status_code=409, detail="Only draft listings can be deleted")
+            raise HTTPException(status_code=409, detail="Only draft or published listings can be deleted")
 
         for upload_root in (settings.public_upload_dir, settings.private_upload_dir):
             root = Path(upload_root).resolve()
@@ -403,6 +449,7 @@ class BusinessListingService:
         row = await self.get(user_id, listing_id)
         if await self.session.get(BlockedUser, user_id):
             raise HTTPException(status_code=403, detail="Account is blocked")
+        reports = dict(row.analytics_results or {})
         if row.status != "draft":
             raise HTTPException(status_code=409, detail="Listing was already submitted")
         required = {
@@ -428,6 +475,20 @@ class BusinessListingService:
 
         correlation_id = str(uuid.uuid4())
         row.status = "processing"
+        if reports.get("requires_re_review") and reports.get("review_correlation_id"):
+            reports.setdefault("moderation_history", []).append({
+                key: reports.get(key)
+                for key in ("review_correlation_id", "final_decision", "final_decision_reason")
+                if reports.get(key) is not None
+            })
+        for key in (
+            "ai_report", "scripts_report", "processed_event_ids", "final_decision_applied",
+            "moderation_request_queued", "final_decision", "final_decision_reason", "requires_re_review",
+            "completion_event_queued", "removal_event_queued",
+        ):
+            reports.pop(key, None)
+        reports["review_correlation_id"] = correlation_id
+        row.analytics_results = reports
         await self.session.flush()
         payload = {
             "event": "listing.creation.started",

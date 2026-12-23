@@ -104,6 +104,15 @@ async def update_listing(
     return await BusinessListingService(session).update_draft(user_id, listing_id, body)
 
 
+@router.post("/{listing_id}/edit", response_model=BusinessListingResponse)
+async def begin_edit_listing(
+    listing_id: UUID,
+    user_id: UUID = Depends(get_current_user_uuid),
+    session: AsyncSession = Depends(get_db),
+) -> BusinessListingResponse:
+    return await BusinessListingService(session).begin_edit(user_id, listing_id)
+
+
 @router.delete("/{listing_id}", status_code=status.HTTP_204_NO_CONTENT)
 async def delete_listing_draft(
     listing_id: UUID,

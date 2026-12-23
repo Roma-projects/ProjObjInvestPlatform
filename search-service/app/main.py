@@ -12,6 +12,7 @@ from app.config import get_settings
 from app.rabbitmq.consumer import consumer
 from app.routers import search as search_router
 from app.services.search_service import search_service
+from shared.observability import instrument_app
 
 settings = get_settings()
 logging.basicConfig(
@@ -38,6 +39,7 @@ app = FastAPI(
     version="0.1.0",
     lifespan=lifespan,
 )
+instrument_app(app, settings.service_name)
 
 app.add_middleware(
     CORSMiddleware,

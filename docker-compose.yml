@@ -5,6 +5,11 @@ x-app-hardening: &app-hardening
   cap_drop: [ALL]
   read_only: true
   tmpfs: ["/tmp:rw,noexec,nosuid,size=64m"]
+  logging:
+    driver: json-file
+    options:
+      max-size: "10m"
+      max-file: "5"
 
 services:
   nginx:
@@ -43,6 +48,7 @@ services:
       LISTING_GATEWAY_SECRET: ${LISTING_GATEWAY_SECRET:?Set LISTING_GATEWAY_SECRET in the root .env file}
       SEARCH_GATEWAY_SECRET: ${SEARCH_GATEWAY_SECRET:?Set SEARCH_GATEWAY_SECRET in the root .env file}
       MODERATION_GATEWAY_SECRET: ${MODERATION_GATEWAY_SECRET:?Set MODERATION_GATEWAY_SECRET in the root .env file}
+      ANALYTICS_GATEWAY_SECRET: ${ANALYTICS_GATEWAY_SECRET:?Set ANALYTICS_GATEWAY_SECRET in the root .env file}
       MESSAGING_GATEWAY_SECRET: ${MESSAGING_GATEWAY_SECRET:?Set MESSAGING_GATEWAY_SECRET in the root .env file}
       NOTIFICATION_GATEWAY_SECRET: ${NOTIFICATION_GATEWAY_SECRET:?Set NOTIFICATION_GATEWAY_SECRET in the root .env file}
       REDIS_URL: redis://gateway:${GATEWAY_REDIS_PASSWORD:?Set GATEWAY_REDIS_PASSWORD in the root .env file}@redis:6379/0
@@ -53,6 +59,7 @@ services:
       NOTIFICATION_URL: ${NOTIFICATION_SERVICE_URL:-http://notification-service:8000}
       MESSAGING_URL: ${MESSAGING_SERVICE_URL:-http://messaging-service:8000}
       MODERATION_URL: ${MODERATION_SERVICE_URL:-http://moderation-service:8000}
+      ANALYTICS_URL: http://analytics-service:8000
       AUTH_RATE_LIMIT_PER_MINUTE: ${AUTH_RATE_LIMIT_PER_MINUTE:-15}
       UPLOAD_RATE_LIMIT_PER_MINUTE: ${UPLOAD_RATE_LIMIT_PER_MINUTE:-10}
     depends_on:
@@ -67,6 +74,8 @@ services:
       search-service:
         condition: service_healthy
       moderation-service:
+        condition: service_healthy
+      analytics-service:
         condition: service_healthy
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health')"]
@@ -446,6 +455,91 @@ services:
     networks: [backend]
     restart: unless-stopped
 
+  analytics-service:
+    build:
+      context: .
+      dockerfile: analytics-service/Dockerfile
+    <<: *app-hardening
+    environment:
+      GATEWAY_SHARED_SECRET: ${ANALYTICS_GATEWAY_SECRET:?Set ANALYTICS_GATEWAY_SECRET in the root .env file}
+      PROMETHEUS_URL: http://prometheus:9090
+      ALERTMANAGER_URL: http://alertmanager:9093
+    volumes:
+      - alertmanager_secrets:/run/secrets:ro
+    depends_on:
+      prometheus:
+        condition: service_started
+      alertmanager-secret-init:
+        condition: service_completed_successfully
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health')"]
+      interval: 10s
+      timeout: 3s
+      retries: 10
+    networks: [backend]
+    restart: unless-stopped
+
+  prometheus:
+    image: prom/prometheus:v3.2.1
+    security_opt: ["no-new-privileges:true"]
+    cap_drop: [ALL]
+    read_only: true
+    user: "65534:65534"
+    command:
+      - --config.file=/etc/prometheus/prometheus.yml
+      - --storage.tsdb.path=/prometheus
+      - --storage.tsdb.retention.time=15d
+      - --web.enable-lifecycle
+      - --web.external-url=/
+    volumes:
+      - ./monitoring/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - ./monitoring/alerts.yml:/etc/prometheus/alerts.yml:ro
+      - prometheus_data:/prometheus
+    tmpfs: ["/tmp:rw,noexec,nosuid,size=32m"]
+    depends_on:
+      volume-permissions:
+        condition: service_completed_successfully
+    networks: [backend]
+    restart: unless-stopped
+
+  alertmanager:
+    image: prom/alertmanager:v0.28.1
+    security_opt: ["no-new-privileges:true"]
+    cap_drop: [ALL]
+    read_only: true
+    user: "65534:65534"
+    command:
+      - --config.file=/etc/alertmanager/alertmanager.yml
+      - --storage.path=/alertmanager
+    volumes:
+      - ./monitoring/alertmanager.yml:/etc/alertmanager/alertmanager.yml:ro
+      - alertmanager_secrets:/run/secrets:ro
+      - alertmanager_data:/alertmanager
+    tmpfs: ["/tmp:rw,noexec,nosuid,size=32m"]
+    depends_on:
+      alertmanager-secret-init:
+        condition: service_completed_successfully
+      volume-permissions:
+        condition: service_completed_successfully
+      analytics-service:
+        condition: service_started
+    networks: [backend]
+    restart: unless-stopped
+
+  alertmanager-secret-init:
+    image: alpine:3.20
+    environment:
+      ALERTMANAGER_WEBHOOK_TOKEN: ${ALERTMANAGER_WEBHOOK_TOKEN:?Set ALERTMANAGER_WEBHOOK_TOKEN in the root .env file}
+    entrypoint: ["sh", "/write-alertmanager-secret.sh"]
+    volumes:
+      - ./monitoring/write-alertmanager-secret.sh:/write-alertmanager-secret.sh:ro
+      - alertmanager_secrets:/run/secrets
+    depends_on:
+      volume-permissions:
+        condition: service_completed_successfully
+    networks: [backend]
+    restart: "no"
+
   postgres:
     image: postgres:15-alpine
     command: ["postgres", "-c", "ssl=on", "-c", "ssl_cert_file=/run/postgres-tls/server.crt", "-c", "ssl_key_file=/run/postgres-tls/server.key"]
@@ -499,13 +593,16 @@ services:
   volume-permissions:
     image: alpine:3.20
     user: "0:0"
-    command: ["sh", "-ec", "for directory in /auth_avatars /public_uploads /private_uploads /parsers_storage /messaging_uploads; do mkdir -p \"$$directory\"; chown -R 10001:10001 \"$$directory\"; done; chown -R 1000:1000 /messaging_uploads"]
+    command: ["sh", "-ec", "for directory in /auth_avatars /public_uploads /private_uploads /parsers_storage /messaging_uploads; do mkdir -p \"$$directory\"; chown -R 10001:10001 \"$$directory\"; done; chown -R 1000:1000 /messaging_uploads; mkdir -p /prometheus_data /alertmanager_data; chown -R 65534:65534 /prometheus_data /alertmanager_data"]
     volumes:
       - auth_avatars:/auth_avatars
       - public_uploads:/public_uploads
       - private_uploads:/private_uploads
       - parsers_storage:/parsers_storage
       - messaging_uploads:/messaging_uploads
+      - prometheus_data:/prometheus_data
+      - alertmanager_data:/alertmanager_data
+      - alertmanager_secrets:/alertmanager_secrets
     restart: "no"
 
   mongo:
@@ -667,6 +764,9 @@ volumes:
   messaging_uploads:
   postgres_tls:
   tinode_tls:
+  prometheus_data:
+  alertmanager_data:
+  alertmanager_secrets:
 
 networks:
   edge:

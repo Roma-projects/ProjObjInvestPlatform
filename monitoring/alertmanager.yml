@@ -1,0 +1,16 @@
+route:
+  receiver: platform-log
+  group_by: [alertname, service]
+  group_wait: 30s
+  group_interval: 5m
+  repeat_interval: 4h
+
+receivers:
+  - name: platform-log
+    webhook_configs:
+      - url: http://analytics-service:8000/internal/alerts
+        http_config:
+          authorization:
+            type: Bearer
+            credentials_file: /run/secrets/alertmanager_webhook_token
+        send_resolved: true

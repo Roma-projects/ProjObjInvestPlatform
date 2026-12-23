@@ -23,6 +23,12 @@ export function updateListing(id, payload) {
   });
 }
 
+export function beginEditListing(id) {
+  return apiRequest(API_BASE.listings, `/api/listings/${encodeURIComponent(id)}/edit`, {
+    method: 'POST',
+  });
+}
+
 export function deleteListing(id) {
   return apiRequest(API_BASE.listings, `/api/listings/${encodeURIComponent(id)}`, {
     method: 'DELETE',

@@ -80,6 +80,10 @@ class AnalysisResultsConsumer:
                 logger.warning("Ignoring analysis result for unknown listing %s", listing_id)
                 return
             reports = dict(row.analytics_results or {})
+            review_correlation_id = reports.get("review_correlation_id")
+            if review_correlation_id and event.get("correlation_id") != review_correlation_id:
+                logger.info("Ignoring stale analysis result for listing %s", listing_id)
+                return
             processed = set(reports.get("processed_event_ids", []))
             event_id = event.get("event_id")
             if event_id and event_id in processed:
@@ -130,6 +134,7 @@ class AnalysisResultsConsumer:
                         "event": "listing.moderation.requested",
                         "listing_id": str(row.id),
                         "user_id": str(row.user_id),
+                        "review_correlation_id": review_correlation_id,
                         "verification_level": row.verification_status,
                         "listing_snapshot": snapshot,
                         "analytics_reports": {

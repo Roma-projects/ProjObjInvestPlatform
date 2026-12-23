@@ -5,6 +5,7 @@
 # Собирает сервис уведомлений и устанавливает его зависимости.
 FROM python:3.11-slim
 WORKDIR /app
+COPY shared/shared ./shared
 COPY notification-service/requirements.txt .
 RUN --mount=type=cache,target=/root/.cache/pip pip install -r requirements.txt
 COPY notification-service/app ./app

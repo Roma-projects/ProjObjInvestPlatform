@@ -60,6 +60,9 @@ class ModerationConsumer:
         snapshot = event.get("listing_snapshot") or {}
         if not isinstance(snapshot, dict):
             raise ValueError("listing_snapshot must be an object")
+        review_correlation_id = event.get("review_correlation_id")
+        if review_correlation_id is not None:
+            snapshot = {**snapshot, "review_correlation_id": str(review_correlation_id)}
         analytics_input = event.get("analytics_input")
         if isinstance(analytics_input, dict):
             snapshot = {**snapshot, "analytics_input": analytics_input}
@@ -69,8 +72,31 @@ class ModerationConsumer:
                 ModerationCase.listing_id == listing_id
             ).with_for_update())
             if existing:
+                current_review_id = (existing.listing_snapshot or {}).get("review_correlation_id")
+                if review_correlation_id and current_review_id == str(review_correlation_id):
+                    return
+                is_new_review = bool(review_correlation_id and current_review_id != str(review_correlation_id))
+                if is_new_review:
+                    # Each edited approved listing gets a fresh moderation cycle.
+                    # Keep a compact decision history while resetting the active case.
+                    old_snapshot = existing.listing_snapshot or {}
+                    history = list(old_snapshot.get("moderation_history", []))
+                    if existing.decision or existing.status != "pending":
+                        history.append({
+                            "status": existing.status,
+                            "decision": existing.decision,
+                            "decision_reason": existing.decision_reason,
+                            "decided_at": existing.decided_at.isoformat() if existing.decided_at else None,
+                        })
+                    existing.status = "pending"
+                    existing.decision = None
+                    existing.decision_reason = None
+                    existing.decision_by = None
+                    existing.decided_at = None
+                    reports["moderation_history"] = history
+                    snapshot["moderation_history"] = history
+                    snapshot["review_correlation_id"] = str(review_correlation_id)
                 # A fresh Listing analysis may correct a previous registry timeout.
-                # Refresh only undecided cases; never rewrite a moderator's decision.
                 if existing.status == "pending" and existing.decision is None:
                     verification_level = (
                         "deep"
@@ -109,6 +135,9 @@ class ModerationConsumer:
                 if SENSITIVE_DOCUMENT_FIELDS.intersection(document_refs)
                 else "basic"
             )
+            history = list(snapshot.get("moderation_history", []))
+            snapshot["review_correlation_id"] = str(review_correlation_id) if review_correlation_id else None
+            snapshot["moderation_history"] = history
             case = ModerationCase(
                 listing_id=listing_id,
                 seller_id=seller_id,
@@ -171,6 +200,7 @@ class ModerationConsumer:
             "listing_id": str(case.listing_id),
             "user_id": str(case.seller_id),
             "verification_level": case.verification_level,
+            "review_correlation_id": (case.listing_snapshot or {}).get("review_correlation_id"),
         }
         if reason:
             payload["user_safe_reason"] = reason

@@ -2,6 +2,7 @@
 # Собирает контейнер Messaging, устанавливает его зависимости и запускает FastAPI.
 FROM python:3.11-slim
 WORKDIR /app
+COPY shared/shared ./shared
 COPY messaging-service/requirements.txt .
 RUN --mount=type=cache,target=/root/.cache/pip pip install -r requirements.txt
 COPY messaging-service/app ./app

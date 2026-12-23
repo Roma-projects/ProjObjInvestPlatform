@@ -6,6 +6,7 @@ from fastapi import FastAPI
 
 from app.consumer import AIConsumer
 from app.database import initialize_database
+from shared.observability import instrument_app
 
 consumer = AIConsumer()
 
@@ -19,6 +20,7 @@ async def lifespan(_app: FastAPI):
 
 
 app = FastAPI(title="Analytic AI", lifespan=lifespan)
+instrument_app(app, "analytic-ai")
 
 
 @app.get("/health")

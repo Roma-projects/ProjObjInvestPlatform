@@ -20,12 +20,14 @@ class Settings(BaseSettings):
     notification_gateway_secret: str = Field(min_length=32)
     messaging_gateway_secret: str = Field(min_length=32)
     moderation_gateway_secret: str = Field(min_length=32)
+    analytics_gateway_secret: str = Field(min_length=32)
     auth_url: str = "http://auth-service:8000"
     listing_url: str = "http://listing-service:8000"
     search_url: str = "http://search-service:8000"
     notification_url: str = "http://notification-service:8000"
     messaging_url: str = "http://messaging-service:8000"
     moderation_url: str = "http://moderation-service:8000"
+    analytics_url: str = "http://analytics-service:8000"
     rate_limit_per_minute: int = 120
     auth_rate_limit_per_minute: int = 15
     upload_rate_limit_per_minute: int = 10

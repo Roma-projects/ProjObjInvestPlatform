@@ -1,0 +1,48 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Аналитика платформы — MieroVenture</title>
+  <link rel="stylesheet" href="/css/variables.css">
+  <link rel="stylesheet" href="/css/reset.css">
+  <link rel="stylesheet" href="/css/base.css">
+  <link rel="stylesheet" href="/css/catalog.css">
+  <link rel="stylesheet" href="/css/moderation-queue.css">
+  <link rel="stylesheet" href="/css/moderator-profile.css">
+  <link rel="stylesheet" href="/css/analytics.css">
+  <link rel="stylesheet" href="/css/app.css">
+</head>
+<body>
+  <div class="layout">
+    <aside class="sidebar">
+      <a class="sidebar__logo" href="index.html" aria-label="MieroVenture"><span class="sidebar__logo-text">MieroVenture</span></a>
+      <nav class="nav" aria-label="Навигация модератора">
+        <a class="nav__link" href="catalog.html"><span class="nav__text">Каталог</span></a>
+        <a class="nav__link" href="moderator-favorites.html"><span class="nav__text">Избранное</span></a>
+        <a class="nav__link" href="moderation-queue.html"><span class="nav__text">Очередь на модерацию</span></a>
+        <a class="nav__link" href="blacklist.html"><span class="nav__text">Чёрный список</span></a>
+        <a class="nav__link nav__link--active" href="analytics.html" aria-current="page"><span class="nav__text">Аналитика</span></a>
+        <a class="nav__link" href="moderator-profile.html"><span class="nav__text">Профиль</span></a>
+      </nav>
+    </aside>
+    <main class="content analytics analytics-dashboard" data-analytics-dashboard aria-busy="true">
+      <header class="page-head">
+        <div><p class="analytics__eyebrow">СОСТОЯНИЕ ПЛАТФОРМЫ</p><h1 class="page-title">Аналитика</h1></div>
+        <button class="analytics__refresh" type="button" data-analytics-refresh>Обновить</button>
+      </header>
+      <p class="analytics__updated" data-analytics-updated>Загрузка данных…</p>
+      <section class="analytics__metrics" data-analytics-metrics aria-label="Ключевые метрики"></section>
+      <section class="analytics__panel">
+        <div class="analytics__panel-heading"><div><p class="analytics__eyebrow">ПОСЛЕДНИЙ ЧАС</p><h2>Запросы к API</h2></div><span class="analytics__legend"><i></i> запросы/сек</span></div>
+        <div class="analytics__chart" data-analytics-chart role="img" aria-label="Динамика запросов за последний час"></div>
+      </section>
+      <section class="analytics__panel">
+        <div class="analytics__panel-heading"><div><p class="analytics__eyebrow">МОНИТОРИНГ</p><h2>Предупреждения</h2></div><span class="analytics__alert-count" data-analytics-alert-count>0</span></div>
+        <div class="analytics__alerts" data-analytics-alerts><p class="analytics__empty">Загрузка…</p></div>
+      </section>
+    </main>
+  </div>
+  <script type="module" src="/js/app.js"></script>
+</body>
+</html>

@@ -2,6 +2,7 @@
 # Собирает контейнер Parsers; данные реестров сохраняются в отдельном Docker volume.
 FROM python:3.11-slim
 WORKDIR /app
+COPY shared/shared ./shared
 COPY parsers/requirements.txt ./requirements.txt
 RUN --mount=type=cache,target=/root/.cache/pip pip install -r requirements.txt
 ENV PLAYWRIGHT_BROWSERS_PATH=/ms-playwright

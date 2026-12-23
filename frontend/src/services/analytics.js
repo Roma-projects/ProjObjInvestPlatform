@@ -2,8 +2,34 @@
  * Содержит правила работы этой части приложения. Сервисный слой связывает API, проверку данных и хранилище.
  */
 
-/** Analytics API stubs */
-import { API_BASE, apiRequest } from './api';
+/** Moderator dashboard and privacy-safe page timing APIs. */
+import { API_BASE, apiRequest } from './api.js';
+
+const allowedPages = new Set([
+  'index.html', 'catalog.html', 'listing.html', 'favorites.html', 'my-listings.html',
+  'profile.html', 'moderation-queue.html', 'moderation-detail.html', 'blacklist.html',
+  'moderator-profile.html', 'moderator-favorites.html', 'messages.html', 'analytics.html',
+  'create-listing.html', 'login.html', 'registration.html',
+]);
+
+export function getAnalyticsDashboard() {
+  return apiRequest(API_BASE.analytics, '/api/analytics/dashboard');
+}
+
+export function getAnalyticsAlerts() {
+  return apiRequest(API_BASE.analytics, '/api/analytics/alerts');
+}
+
+export function recordClientNavigation(page, durationMs) {
+  if (!allowedPages.has(page) || !Number.isFinite(durationMs) || durationMs < 0 || durationMs > 120_000) {
+    return Promise.resolve(null);
+  }
+  return apiRequest(API_BASE.analytics, '/api/analytics/client-navigation', {
+    method: 'POST',
+    retryAuth: false,
+    body: JSON.stringify({ page, duration_ms: durationMs }),
+  }).catch(() => null);
+}
 
 export async function rentEstimate(payload) {
   return apiRequest(API_BASE.analytics, '/api/v1/analytics/rent-estimate', {

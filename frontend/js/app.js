@@ -15,6 +15,7 @@ import {
 import { restoreSession, getAccessToken, setAccessToken } from '../src/services/api.js';
 import {
   createListing,
+  beginEditListing,
   deleteListing,
   getListing,
   getListings,
@@ -35,6 +36,8 @@ import {
   removeFromCatalog,
 } from '../src/services/moderation.js';
 import { getPublishedListing, getSellerListings, search, searchMap } from '../src/services/search.js';
+import { getAnalyticsAlerts, getAnalyticsDashboard } from '../src/services/analytics.js';
+import { recordClientNavigation } from '../src/services/analytics.js';
 import {
   getConversations,
   provisionTinodeAccount,
@@ -455,6 +458,7 @@ function localizedStatus(status) {
     removed: 'Снято модератором',
     blocked: 'Заблокировано',
     rejected: 'Отклонено',
+    withdrawn: 'Снято с публикации',
   })[status] || status || '—';
 }
 
@@ -835,7 +839,7 @@ function bindCatalog() {
 }
 
 async function applyModeratorCatalogNavigation() {
-  if (loadedUser?.role !== 'moderator' || !location.pathname.endsWith('/catalog.html')) return;
+  if (loadedUser?.role !== 'moderator') return;
   const nav = $('.sidebar .nav');
   if (!nav || nav.dataset.moderatorNavigation === 'true') return;
   try {
@@ -846,12 +850,31 @@ async function applyModeratorCatalogNavigation() {
     if (!moderatorNav) return;
     const catalogLink = [...moderatorNav.querySelectorAll('.nav__link')]
       .find((link) => link.getAttribute('href') === 'catalog.html');
+    const moderatorFavorites = [...moderatorNav.querySelectorAll('.nav__link')]
+      .find((link) => link.getAttribute('href') === 'moderator-favorites.html');
     moderatorNav.querySelectorAll('.nav__link').forEach((link) => {
       link.classList.remove('nav__link--active');
       link.removeAttribute('aria-current');
     });
-    catalogLink?.classList.add('nav__link--active');
-    catalogLink?.setAttribute('aria-current', 'page');
+    const currentHref = pageName();
+    const currentLink = moderatorNav.querySelector(`.nav__link[href="${currentHref}"]`);
+    (currentLink || catalogLink)?.classList.add('nav__link--active');
+    (currentLink || catalogLink)?.setAttribute('aria-current', 'page');
+    if (moderatorFavorites) moderatorFavorites.href = 'moderator-favorites.html';
+    if (currentHref === 'moderator-profile.html' && !moderatorFavorites) {
+      const profileLink = [...moderatorNav.querySelectorAll('.nav__link')]
+        .find((link) => link.getAttribute('href') === 'moderator-profile.html');
+      if (profileLink) {
+        const favoritesLink = document.createElement('a');
+        favoritesLink.className = 'nav__link';
+        favoritesLink.href = 'moderator-favorites.html';
+        const label = document.createElement('span');
+        label.className = 'nav__text';
+        label.textContent = 'Избранное';
+        favoritesLink.append(label);
+        profileLink.before(favoritesLink);
+      }
+    }
     moderatorNav.dataset.moderatorNavigation = 'true';
     nav.replaceWith(moderatorNav);
   } catch {
@@ -1068,6 +1091,47 @@ async function loadOwnListings() {
           }
         });
         $('.listing__aside', card)?.append(deleteButton);
+      }
+      if (status === 'published') {
+        const editButton = document.createElement('button');
+        editButton.type = 'button';
+        editButton.className = 'listing__edit-active';
+        editButton.textContent = 'Изменить объявление';
+        editButton.addEventListener('click', async (event) => {
+          event.preventDefault();
+          event.stopPropagation();
+          editButton.disabled = true;
+          try {
+            await beginEditListing(item.id);
+            try { localStorage.setItem(ACTIVE_DRAFT_KEY, item.id); } catch { /* storage may be disabled */ }
+            location.href = `create-listing.html#${encodeURIComponent(item.id)}`;
+          } catch (error) {
+            notify(error.message, 'error');
+            editButton.disabled = false;
+          }
+        });
+        const withdrawButton = document.createElement('button');
+        withdrawButton.type = 'button';
+        withdrawButton.className = 'listing__withdraw-active';
+        withdrawButton.textContent = 'Снять с публикации';
+        withdrawButton.addEventListener('click', async (event) => {
+          event.preventDefault();
+          event.stopPropagation();
+          if (!confirm('Снять объявление с публикации?')) return;
+          withdrawButton.disabled = true;
+          try {
+            await deleteListing(item.id);
+            card.remove();
+            notify('Объявление снято с публикации.');
+            if (!$('[data-listing-id]', container)) {
+              container.append(emptyState('У вас пока нет объявлений.', 'Разместить объявление', newListingUrl()));
+            }
+          } catch (error) {
+            notify(error.message, 'error');
+            withdrawButton.disabled = false;
+          }
+        });
+        $('.listing__aside', card)?.append(editButton, withdrawButton);
       }
       if (template && $('.listing__aside .listing__top', card)) {
         let badge = $('.status', card);
@@ -1873,6 +1937,10 @@ function bindCreateListing() {
   const form = $('.wizard__form');
   if (!form) return;
   bindRepeaters(form);
+  if (location.hash.startsWith('#edit-')) {
+    const editId = location.hash.slice('#edit-'.length);
+    if (/^[0-9a-f-]{36}$/i.test(editId)) location.replace(`create-listing.html#${editId}`);
+  }
   let saving = false;
   let saveTimer = 0;
   let serverSaveTimer = 0;
@@ -3806,10 +3874,11 @@ function bindGlobalUi() {
       const active = !favoriteIds().includes(String(id));
       saveFavorite(id, active);
       updateIconFavorite(favorite, active);
-      if (!active && (favorite.dataset.favoriteMode === 'true' || pageName() === 'favorites.html')) {
+      if (!active && (favorite.dataset.favoriteMode === 'true' || ['favorites.html', 'moderator-favorites.html'].includes(pageName()))) {
         card?.remove();
-        if (!$('[data-listing-id]', $('.favorites .listings'))) {
-          $('.favorites .listings')?.replaceChildren(emptyState('В избранном пока нет объявлений.', 'Открыть каталог', 'catalog.html'));
+        const favoritesContainer = $('.favorites .listings');
+        if (favoritesContainer && !$('[data-listing-id]', favoritesContainer)) {
+          favoritesContainer.replaceChildren(emptyState('В избранном пока нет объявлений.', 'Открыть каталог', 'catalog.html'));
         }
       }
     }
@@ -4159,6 +4228,8 @@ const protectedPages = new Set([
   'moderation-detail.html',
   'blacklist.html',
   'moderator-profile.html',
+  'moderator-favorites.html',
+  'analytics.html',
   'messages.html',
 ]);
 
@@ -4238,6 +4309,19 @@ async function start() {
       }
     } else {
       loadedUser = activeUser;
+      const moderatorPages = new Set([
+        'moderation-queue.html', 'moderation-detail.html', 'blacklist.html',
+        'moderator-profile.html', 'moderator-favorites.html', 'analytics.html',
+      ]);
+      const sellerPages = new Set(['profile.html', 'my-listings.html', 'create-listing.html', 'favorites.html']);
+      if (moderatorPages.has(page) && activeUser.role !== 'moderator') {
+        location.replace('profile.html');
+        return;
+      }
+      if (sellerPages.has(page) && activeUser.role === 'moderator') {
+        location.replace(page === 'favorites.html' ? 'moderator-favorites.html' : 'moderator-profile.html');
+        return;
+      }
       if (page === 'listing.html') document.documentElement.classList.remove('listing-guest-pending');
     }
   }
@@ -4256,6 +4340,7 @@ async function start() {
   await applyModeratorCatalogNavigation();
   bindCatalog();
   bindCreateListing();
+  void recordClientNavigation(pageName(), performance.getEntriesByType('navigation')[0]?.duration || 0);
 
   if (page === 'index.html') bindHome();
   if (page === 'favorites.html') loadFavorites();
@@ -4266,6 +4351,112 @@ async function start() {
   if (page === 'moderation-queue.html') loadModerationQueue();
   if (page === 'moderation-detail.html') bindModerationDetail();
   if (page === 'blacklist.html') bindBlacklist();
+  if (page === 'analytics.html') void loadAnalyticsDashboard();
+  if (page === 'moderator-favorites.html') void loadFavorites();
+}
+
+function metricValue(rows, digits = 1) {
+  const total = (rows || []).reduce((sum, row) => sum + Number(row.value?.[1] || 0), 0);
+  return Number.isFinite(total) ? total.toFixed(digits) : '—';
+}
+
+function renderNavigationChart(data) {
+  const chart = $('[data-analytics-chart]');
+  const series = data?.request_rate_history?.result || [];
+  const samples = series.flatMap((item) => item.values || []).map(([, value]) => Number(value)).filter(Number.isFinite);
+  if (!chart) return;
+  if (!samples.length) {
+    chart.replaceChildren(emptyState('Данные появятся после накопления метрик.'));
+    return;
+  }
+  const width = 760;
+  const height = 210;
+  const max = Math.max(...samples, 0.01);
+  const points = samples.map((value, index) => {
+    const x = (index / Math.max(1, samples.length - 1)) * width;
+    const y = height - 12 - (value / max) * (height - 28);
+    return `${x.toFixed(1)},${y.toFixed(1)}`;
+  }).join(' ');
+  const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+  svg.setAttribute('viewBox', `0 0 ${width} ${height}`);
+  svg.setAttribute('preserveAspectRatio', 'none');
+  for (let index = 0; index < 4; index += 1) {
+    const line = document.createElementNS('http://www.w3.org/2000/svg', 'line');
+    const y = (index / 3) * height;
+    line.setAttribute('x1', '0'); line.setAttribute('x2', String(width));
+    line.setAttribute('y1', String(y)); line.setAttribute('y2', String(y));
+    line.setAttribute('class', 'analytics__chart-grid');
+    svg.append(line);
+  }
+  const path = document.createElementNS('http://www.w3.org/2000/svg', 'polyline');
+  path.setAttribute('points', points);
+  path.setAttribute('class', 'analytics__chart-line');
+  svg.append(path);
+  chart.replaceChildren(svg);
+}
+
+function renderAnalyticsAlerts(items) {
+  const list = $('[data-analytics-alerts]');
+  const counter = $('[data-analytics-alert-count]');
+  if (!list) return;
+  const active = (items || []).filter((item) => item.state === 'active');
+  if (counter) counter.textContent = String(active.length);
+  if (!active.length) {
+    list.replaceChildren(emptyState('Активных предупреждений нет.'));
+    return;
+  }
+  list.replaceChildren(...active.map((item) => {
+    const card = document.createElement('article');
+    card.className = `analytics__alert${item.severity === 'critical' ? ' analytics__alert--critical' : ''}`;
+    const dot = document.createElement('span'); dot.className = 'analytics__alert-dot'; dot.setAttribute('aria-hidden', 'true');
+    const text = document.createElement('div');
+    const title = document.createElement('p'); title.className = 'analytics__alert-title'; title.textContent = item.name;
+    const summary = document.createElement('p'); summary.className = 'analytics__alert-summary'; summary.textContent = item.summary || 'Требуется проверка состояния сервиса.';
+    text.append(title, summary);
+    const time = document.createElement('time'); time.className = 'analytics__alert-time';
+    const parsedTime = Date.parse(item.started_at || '');
+    time.textContent = Number.isFinite(parsedTime) ? new Date(parsedTime).toLocaleString('ru-RU') : '';
+    card.append(dot, text, time);
+    return card;
+  }));
+}
+
+async function loadAnalyticsDashboard() {
+  const root = $('[data-analytics-dashboard]');
+  if (!root) return;
+  const metrics = $('[data-analytics-metrics]', root);
+  const updated = $('[data-analytics-updated]', root);
+  const refresh = $('[data-analytics-refresh]', root);
+  if (refresh && refresh.dataset.bound !== 'true') {
+    refresh.dataset.bound = 'true';
+    refresh.addEventListener('click', () => { void loadAnalyticsDashboard(); });
+  }
+  root.setAttribute('aria-busy', 'true');
+  try {
+    const [dashboard, alertResult] = await Promise.all([getAnalyticsDashboard(), getAnalyticsAlerts()]);
+    const values = [
+      ['Запросы к API', metricValue(dashboard.request_rate), 'запр./сек'],
+      ['Ошибки сервера', metricValue(dashboard.error_rate, 3), '5xx/сек'],
+      ['Задержка p95', metricValue(dashboard.latency_p95, 2), 'сек'],
+      ['Загрузка страниц p95', metricValue(dashboard.client_navigation_p95, 2), 'сек'],
+    ];
+    metrics?.replaceChildren(...values.map(([label, value, unit]) => {
+      const card = document.createElement('article'); card.className = 'analytics__metric';
+      const name = document.createElement('p'); name.className = 'analytics__metric-label'; name.textContent = label;
+      const number = document.createElement('strong'); number.className = 'analytics__metric-value'; number.textContent = value;
+      const suffix = document.createElement('span'); suffix.className = 'analytics__metric-unit'; suffix.textContent = unit;
+      number.append(suffix); card.append(name, number); return card;
+    }) || []);
+    renderNavigationChart(dashboard);
+    renderAnalyticsAlerts(alertResult.items);
+    if (updated) updated.textContent = `Обновлено: ${new Date().toLocaleTimeString('ru-RU')}`;
+  } catch (error) {
+    metrics?.replaceChildren(emptyState(`Не удалось загрузить аналитику: ${error.message}`));
+    renderAnalyticsAlerts([]);
+    if (updated) updated.textContent = 'Источник метрик пока недоступен.';
+  } finally {
+    root.setAttribute('aria-busy', 'false');
+  }
 }
 
 start();

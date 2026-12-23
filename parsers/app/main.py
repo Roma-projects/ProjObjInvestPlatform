@@ -7,6 +7,7 @@ from fastapi import FastAPI
 from app.config import get_settings
 from app.storage import MongoStorage
 from app.worker import ParserQueueConsumer
+from shared.observability import instrument_app
 
 settings = get_settings()
 storage = MongoStorage()
@@ -24,6 +25,7 @@ async def lifespan(_app: FastAPI):
 
 
 app = FastAPI(title="Parsers", lifespan=lifespan)
+instrument_app(app, "parsers")
 
 
 @app.get("/health")

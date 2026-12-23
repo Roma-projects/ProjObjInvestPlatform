@@ -89,6 +89,10 @@ class ModerationEventsConsumer:
                 await session.commit()
                 return
             reports = dict(row.analytics_results or {})
+            review_correlation_id = reports.get("review_correlation_id")
+            if event.get("review_correlation_id") != review_correlation_id:
+                logger.info("Ignoring stale moderation result for listing %s", listing_id)
+                return
             applied = set(reports.get("moderation_result_event_ids", []))
             event_id = event.get("event_id")
             if event_id and event_id in applied:
@@ -105,11 +109,15 @@ class ModerationEventsConsumer:
                         "user_safe_reason": event.get("user_safe_reason"),
                     }))
                     reports["removal_event_queued"] = True
+                reports["final_decision"] = "removed"
+                reports["final_decision_reason"] = event.get("user_safe_reason")
             elif event_name == "moderation.listing.approved":
                 if row.status != "on_moderation":
                     return
                 row.status = "published"
                 row.verification_status = event.get("verification_level") or "basic"
+                reports["final_decision"] = "approved"
+                reports.pop("final_decision_reason", None)
                 if not reports.get("completion_event_queued"):
                     session.add(OutboxEvent(routing_key="listing.creation.completed", payload={
                         "event": "listing.creation.completed", "listing_id": str(row.id),
@@ -117,7 +125,11 @@ class ModerationEventsConsumer:
                     }))
                     reports["completion_event_queued"] = True
             elif event_name == "moderation.listing.rejected":
+                if row.status != "on_moderation":
+                    return
                 row.status = "rejected"
+                reports["final_decision"] = "rejected"
+                reports["final_decision_reason"] = event.get("user_safe_reason")
                 session.add(OutboxEvent(routing_key="listing.rejected", payload={
                     "event": "listing.rejected", "listing_id": str(row.id), "user_id": str(row.user_id),
                     "user_safe_reason": event.get("user_safe_reason") or "Объявление не прошло проверку. Проверьте данные и обратитесь в поддержку.",

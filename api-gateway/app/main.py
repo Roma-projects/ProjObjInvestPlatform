@@ -16,6 +16,7 @@ import redis.asyncio as redis
 from fastapi import FastAPI, HTTPException, Request, status
 from fastapi.responses import Response
 from jose import JWTError, jwt
+from shared.observability import instrument_app
 
 from app.config import get_settings
 
@@ -107,6 +108,7 @@ async def lifespan(app: FastAPI):
 
 
 app = FastAPI(title="API Gateway", version="1.0.0", lifespan=lifespan)
+instrument_app(app, "api-gateway")
 
 
 async def _verify_token(request: Request) -> dict:
@@ -153,6 +155,10 @@ def _is_public_catalog(method: str, path: str) -> bool:
     return method == "POST" and path in {"/catalog/query", "/catalog/map", "/search/suggest"}
 
 
+def _is_public_analytics_ingest(method: str, path: str) -> bool:
+    return method == "POST" and path == "/analytics/client-navigation"
+
+
 def _service_path(path: str, prefix: str, upstream_prefix: str | None = None) -> str:
     tail = path[len(prefix):]
     return (upstream_prefix or prefix) + tail
@@ -190,12 +196,19 @@ async def route_request(path: str, request: Request) -> Response:
 
     claims = None
     public_auth = full_path.startswith("/auth/") and _is_public_auth(request.method, full_path)
-    if not public_auth and not _is_public_catalog(request.method, full_path):
+    if not public_auth and not _is_public_catalog(request.method, full_path) and not _is_public_analytics_ingest(request.method, full_path):
         claims = await _verify_token(request)
 
     moderation_path = full_path.startswith(("/moderation", "/v1/moderation", "/api/v1/moderation"))
     if moderation_path and claims and claims.get("role") != "moderator":
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Moderator role required")
+    analytics_path = full_path == "/analytics" or full_path.startswith("/analytics/")
+    public_navigation = _is_public_analytics_ingest(request.method, full_path)
+    if analytics_path and not public_navigation and claims and claims.get("role") != "moderator":
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Moderator role required")
+    if full_path == "/listings" or full_path.startswith("/listings/"):
+        if claims and claims.get("role") == "moderator":
+            raise HTTPException(status_code=403, detail="Listing management is not available to moderators")
 
     if full_path.startswith("/auth/"):
         base_url = settings.auth_url
@@ -229,6 +242,10 @@ async def route_request(path: str, request: Request) -> Response:
         base_url = settings.moderation_url
         upstream_path = "/api/v1" + full_path
         service_token = settings.moderation_gateway_secret
+    elif full_path == "/analytics" or full_path.startswith("/analytics/"):
+        base_url = settings.analytics_url
+        upstream_path = "/api/v1" + full_path
+        service_token = settings.analytics_gateway_secret
     elif full_path.startswith("/notifications"):
         base_url = settings.notification_url
         upstream_path = full_path

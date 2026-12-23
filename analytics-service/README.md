@@ -83,21 +83,6 @@ Email, Telegram, Slack и другие внешние каналы сейчас 
 
 Внешние запросы к панели идут через Nginx и Gateway; прямые маршруты Prometheus и Alertmanager через Gateway не публикуются.
 
-## Исправление `reportMissingImports` в VS Code / Pylance
-
-Для корневой папки репозитория путь к `.venv` и `shared/` настроен в `.vscode/settings.json`. Если открыть только `analytics-service`, используются настройки `analytics-service/.vscode/settings.json`: они указывают на корневой `.venv` и каталог `../shared`.
-
-1. Откройте корень репозитория или папку `analytics-service`.
-2. Выполните **Python: Select Interpreter** и выберите `.venv/Scripts/python.exe` (Windows) либо `.venv/bin/python` (Linux/macOS) именно этого репозитория. Не выбирайте venv соседнего проекта.
-3. Из корня проекта установите зависимости: `python -m pip install -r requirements.txt`. Общий пакет ставится editable-зависимостью `-e ./shared`; если его нет, выполните `python -m pip install -e ./shared`.
-4. Проверьте выбранным в VS Code Python:
-
-   ```powershell
-   python -c "import sys, shared.observability; print(sys.executable); print(shared.observability.__file__)"
-   ```
-
-5. Выполните **Python: Restart Language Server**. Если предупреждение осталось, повторно выберите интерпретатор и перезапустите языковой сервер.
-
 ## Хранение и эксплуатация
 
 Prometheus хранит данные не дольше 15 дней и ограничивает TSDB параметром `PROMETHEUS_RETENTION_SIZE` (по умолчанию `10GB`). Это не жёсткий лимит всего Docker volume: WAL, head block и служебные данные требуют дополнительного места. Оставляйте запас дискового пространства.

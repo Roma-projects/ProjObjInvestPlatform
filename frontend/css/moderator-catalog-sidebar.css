@@ -1,0 +1,44 @@
+/* ==========================================================================
+   moderator-catalog-sidebar.css — сайдбар каталога для модератора.
+   Подключается только на catalog.html. Эталон модератора (тёмный сайдбар 242px, как на
+   остальных страницах модератора) применяется ТОЛЬКО при data-app-role="moderator".
+   Пользователь видит прежний сайдбар каталога (catalog.css, 222px).
+   ========================================================================== */
+
+/* Ширина задаётся только для модератора. Глобальную переменную не объявляем: она перекрыла бы
+   222px из catalog.css у пользователя. */
+html[data-app-role="moderator"] .layout {
+  grid-template-columns: 242px minmax(0, 1fr);
+}
+html[data-app-role="moderator"] .layout .sidebar {
+  background: var(--color-sidebar);
+  color: var(--color-background);
+  width: 242px;
+}
+/* Тот же формат, что у остальных страниц модератора (см. moderator-sidebar.css): отступы, логотип, пункты. */
+html[data-app-role="moderator"] .layout .sidebar {
+  padding: 22px 8px 26px;
+}
+html[data-app-role="moderator"] .layout .sidebar__logo {
+  margin: 0 0 34px;
+  /* 8px padding сайдбара + 20.5px = 28.5px: совпадает с видимым краем иконок (8 + 18 + 2.5). */
+  padding: 0 0 0 20.5px;
+}
+html[data-app-role="moderator"] .layout .nav__link {
+  height: 44px;
+  padding: 7px 18px;
+}
+html[data-app-role="moderator"] .layout .sidebar__logo,
+html[data-app-role="moderator"] .layout .sidebar__logo-text,
+html[data-app-role="moderator"] .layout .nav__link {
+  color: var(--color-background);
+}
+html[data-app-role="moderator"] .layout .nav__link:hover {
+  background: var(--color-dark);
+  color: var(--color-background);
+}
+html[data-app-role="moderator"] .layout .nav__link--active,
+html[data-app-role="moderator"] .layout .nav__link--active:hover {
+  background: var(--color-muted);
+  color: var(--color-dark);
+}

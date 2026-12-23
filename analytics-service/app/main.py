@@ -9,13 +9,18 @@ import os
 import time
 from collections.abc import Mapping
 from contextlib import asynccontextmanager
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
 import httpx
-from fastapi import Depends, FastAPI, HTTPException, Request, status
+from fastapi import Depends, FastAPI, HTTPException, Query, Request, status
 from pydantic import BaseModel, Field
 
+from app import clickhouse, collector, history
+from app.clients import fetch_listings_summary, fetch_users_summary
+from app.docker_logs import LogsUnavailable, UnknownService, fetch_service_logs
+from app.metrics import MONITORED_SERVICES, build_service_rows, matrix_series, page_visits, per_service_instant
 from shared.observability import instrument_app
 
 SERVICE_NAME = "analytics-service"
@@ -40,8 +45,16 @@ class ClientNavigation(BaseModel):
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     app.state.http = httpx.AsyncClient(timeout=httpx.Timeout(5.0, connect=2.0))
-    yield
-    await app.state.http.aclose()
+    collector_task = None
+    if os.environ.get("CLICKHOUSE_PASSWORD"):
+        # Snapshots are stored in ClickHouse; the collector runs in the background and never blocks the API.
+        collector_task = asyncio.create_task(collector.snapshot_loop(app.state.http, PROMETHEUS_URL))
+    try:
+        yield
+    finally:
+        if collector_task is not None:
+            collector_task.cancel()
+        await app.state.http.aclose()
 
 
 app = FastAPI(title="MieroVenture Analytics", version="1.0.0", lifespan=lifespan)
@@ -148,6 +161,142 @@ async def dashboard(request: Request) -> dict[str, Any]:
             request, 'sum(rate(http_requests_total[5m]))'
         ),
     }
+
+
+@app.get(
+    "/api/v1/analytics/services",
+    dependencies=[Depends(require_gateway), Depends(require_moderator)],
+)
+async def services_overview(request: Request) -> dict[str, Any]:
+    """Per-service RPS, 5xx share, p95 latency and up/down state, plus one-hour RPS series per service."""
+    queries = {
+        "request_rate": 'sum by (job) (rate(http_requests_total[5m]))',
+        "error_rate": 'sum by (job) (rate(http_requests_total{status=~"5.."}[5m]))',
+        "p95": 'histogram_quantile(0.95, sum by (job, le) (rate(http_request_duration_seconds_bucket[5m])))',
+        "up": 'up',
+    }
+    names = list(queries)
+    data = await asyncio.gather(*(_prometheus_query(request, queries[name]) for name in names))
+    by_name = dict(zip(names, data, strict=True))
+    rows = build_service_rows(
+        request_rate=per_service_instant(by_name["request_rate"].get("result", [])),
+        error_rate=per_service_instant(by_name["error_rate"].get("result", [])),
+        p95_seconds=per_service_instant(by_name["p95"].get("result", [])),
+        up=per_service_instant(by_name["up"].get("result", [])),
+    )
+    series_rows = await asyncio.gather(*(
+        _prometheus_range(
+            request,
+            f'sum(rate(http_requests_total{{job="{name}"}}[5m]))',
+            minutes=60,
+        )
+        for name in MONITORED_SERVICES
+    ))
+    for row, series in zip(rows, series_rows, strict=True):
+        row["rps_series"] = matrix_series(series.get("result", []))
+    return {
+        "generated_at": datetime.now(timezone.utc).isoformat(),
+        "services": rows,
+    }
+
+
+@app.get(
+    "/api/v1/analytics/business",
+    dependencies=[Depends(require_gateway), Depends(require_moderator)],
+)
+async def business_overview(
+    request: Request,
+    days: int = Query(default=30, ge=7, le=90),
+) -> dict[str, Any]:
+    """Users, listings, author share and page visits. Only aggregated counters leave this service."""
+    users_task = fetch_users_summary(request.app.state.http, days)
+    listings_task = fetch_listings_summary(request.app.state.http, days)
+    visits_task = _prometheus_query(request, 'sum by (page) (client_navigation_duration_seconds_count)')
+    results = await asyncio.gather(users_task, listings_task, visits_task, return_exceptions=True)
+    users, listings, visits = results
+
+    payload: dict[str, Any] = {
+        "generated_at": datetime.now(timezone.utc).isoformat(),
+        "days": days,
+        "users": None,
+        "listings": None,
+        "author_share_percent": None,
+        "page_visits": [],
+        "errors": {},
+    }
+    if isinstance(users, Exception):
+        payload["errors"]["users"] = "Источник пользователей недоступен"
+    else:
+        payload["users"] = users
+    if isinstance(listings, Exception):
+        payload["errors"]["listings"] = "Источник объявлений недоступен"
+    else:
+        payload["listings"] = listings
+    if not isinstance(users, Exception) and not isinstance(listings, Exception):
+        total_users = users.get("total", 0)
+        authors = listings.get("authors_publishing", 0)
+        payload["author_share_percent"] = round(authors / total_users * 100, 2) if total_users else 0.0
+    if isinstance(visits, Exception):
+        payload["errors"]["visits"] = "Метрики посещений недоступны"
+    else:
+        payload["page_visits"] = page_visits(visits.get("result", []))
+    return payload
+
+
+@app.get(
+    "/api/v1/analytics/services/{service}/logs",
+    dependencies=[Depends(require_gateway), Depends(require_moderator)],
+)
+async def service_logs(
+    request: Request,
+    service: str,
+    limit: int = Query(default=100, ge=10, le=200),
+) -> dict[str, Any]:
+    """Last log lines of one whitelisted service. The name is checked against MONITORED_SERVICES first."""
+    if service not in MONITORED_SERVICES:
+        raise HTTPException(status_code=404, detail="Unknown service")
+    try:
+        return await fetch_service_logs(request.app.state.http, service, limit)
+    except UnknownService as exc:
+        raise HTTPException(status_code=404, detail="Unknown service") from exc
+    except LogsUnavailable as exc:
+        raise HTTPException(status_code=503, detail="Log source is unavailable") from exc
+
+
+@app.get(
+    "/api/v1/analytics/history/services/{service}",
+    dependencies=[Depends(require_gateway), Depends(require_moderator)],
+)
+async def service_history_endpoint(
+    request: Request,
+    service: str,
+    days: int = Query(default=7, ge=1, le=365),
+) -> dict[str, Any]:
+    """Stored per-service snapshots from ClickHouse for the chosen period (whitelist-checked)."""
+    try:
+        rows = await history.service_history(request.app.state.http, service, days)
+    except ValueError as exc:
+        raise HTTPException(status_code=404, detail="Unknown service") from exc
+    except clickhouse.ClickHouseUnavailable as exc:
+        raise HTTPException(status_code=503, detail="History storage is unavailable") from exc
+    return {"service": service, "days": days, "points": rows}
+
+
+@app.get(
+    "/api/v1/analytics/history/business",
+    dependencies=[Depends(require_gateway), Depends(require_moderator)],
+)
+async def business_history_endpoint(
+    request: Request,
+    days: int = Query(default=30, ge=1, le=365),
+) -> dict[str, Any]:
+    """Stored users and listings counters for the period, plus daily page visits."""
+    try:
+        points = await history.business_history(request.app.state.http, days)
+        visits = await history.visits_history(request.app.state.http, days)
+    except clickhouse.ClickHouseUnavailable as exc:
+        raise HTTPException(status_code=503, detail="History storage is unavailable") from exc
+    return {"days": days, "points": points, "page_visits_daily": visits}
 
 
 @app.get(

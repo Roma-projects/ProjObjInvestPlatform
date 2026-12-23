@@ -12,12 +12,28 @@ const allowedPages = new Set([
   'create-listing.html', 'login.html', 'registration.html',
 ]);
 
-export function getAnalyticsDashboard() {
-  return apiRequest(API_BASE.analytics, '/api/analytics/dashboard');
+export function getAnalyticsDashboard({ signal } = {}) {
+  return apiRequest(API_BASE.analytics, '/api/analytics/dashboard', { signal });
 }
 
-export function getAnalyticsAlerts() {
-  return apiRequest(API_BASE.analytics, '/api/analytics/alerts');
+export function getAnalyticsAlerts({ signal } = {}) {
+  return apiRequest(API_BASE.analytics, '/api/analytics/alerts', { signal });
+}
+
+const ANALYTICS_RANGES = new Set(['24h', '7d', '30d']);
+
+function safeRange(range) {
+  return ANALYTICS_RANGES.has(range) ? range : '7d';
+}
+
+/** Moderation metrics (moderator-only on the gateway and in the service). */
+export function getModerationAnalytics(range = '7d', { signal } = {}) {
+  return apiRequest(API_BASE.moderation, `/api/v1/moderation/analytics/summary?range=${safeRange(range)}`, { signal });
+}
+
+/** Catalog metrics (moderator-only on the gateway). */
+export function getCatalogAnalytics(range = '7d', { signal } = {}) {
+  return apiRequest(API_BASE.search, `/api/search/analytics/summary?range=${safeRange(range)}`, { signal });
 }
 
 export function recordClientNavigation(page, durationMs) {

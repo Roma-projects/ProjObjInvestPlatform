@@ -21,6 +21,7 @@ class Settings(BaseSettings):
     private_upload_dir: str = "/private_uploads"
     gateway_shared_secret: str = Field(min_length=32)
     moderation_service_shared_secret: str = Field(min_length=32)
+    analytics_listing_secret: str = Field(min_length=32)
     log_level: str = "INFO"
     service_name: str = "listing-service"
     service_port: int = 8002

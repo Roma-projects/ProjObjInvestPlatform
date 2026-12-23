@@ -202,6 +202,12 @@ async def route_request(path: str, request: Request) -> Response:
     moderation_path = full_path.startswith(("/moderation", "/v1/moderation", "/api/v1/moderation"))
     if moderation_path and claims and claims.get("role") != "moderator":
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Moderator role required")
+    # Catalog/search analytics is moderator-only, even though public search stays open.
+    search_analytics_path = full_path.startswith(("/search/analytics", "/api/v1/search/analytics"))
+    if search_analytics_path and claims and claims.get("role") != "moderator":
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Moderator role required")
+    if search_analytics_path and not claims:
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Authenticated session is required")
     analytics_path = full_path == "/analytics" or full_path.startswith("/analytics/")
     public_navigation = _is_public_analytics_ingest(request.method, full_path)
     if analytics_path and not public_navigation and claims and claims.get("role") != "moderator":

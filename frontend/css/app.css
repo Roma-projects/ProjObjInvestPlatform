@@ -1,3 +1,19 @@
+/*
+ * Пока роль не определена (нет data-app-role), пункты навигации скрыты, чтобы не показать
+ * меню одной роли другой. Сама колонка сайдбара (цвет и ширина) видна сразу: иначе в первые
+ * кадры страницы появляется белое место на месте сайдбара (вспышка). Размеры сохраняются,
+ * поэтому сетка не прыгает.
+ */
+html:not([data-app-role]) .layout:not(.listing-guest-layout) .sidebar .nav {
+  visibility: hidden;
+  animation: miero-sidebar-reveal 0s 3s forwards;
+}
+
+/* Страховка: если роль не удалось определить за 3 с, сайдбар показывается, а не остаётся пустым. */
+@keyframes miero-sidebar-reveal {
+  to { visibility: visible; }
+}
+
 .miero-toast {
   position: fixed;
   z-index: 10000;

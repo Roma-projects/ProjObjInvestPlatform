@@ -1,11 +1,12 @@
 from collections.abc import AsyncIterator
+from datetime import datetime, timedelta, timezone
 from uuid import UUID
 
 import httpx
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 from fastapi.responses import StreamingResponse
 from starlette.background import BackgroundTask
-from sqlalchemy import select
+from sqlalchemy import or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import get_settings
@@ -20,6 +21,7 @@ from app.schemas.moderation import (
     ModerationCaseRead,
     UserSearchRead,
 )
+from app.services.analytics import RANGE_HOURS, CaseRow, summarize
 from app.services.moderation_service import ModerationService
 
 settings = get_settings()
@@ -41,6 +43,34 @@ def _case_read(case: ModerationCase) -> ModerationCaseRead:
         created_at=case.created_at,
         decided_at=case.decided_at,
     )
+
+
+@router.get("/analytics/summary")
+async def moderation_analytics_summary(
+    range_key: str = Query(default="7d", alias="range", pattern="^(24h|7d|30d)$"),
+    _moderator: dict = Depends(require_moderator),
+    session: AsyncSession = Depends(get_db),
+) -> dict:
+    """Moderation metrics for the moderator dashboard. Read-only; never exposes case payloads."""
+    window_start = datetime.now(timezone.utc) - timedelta(hours=RANGE_HOURS[range_key])
+    cases = (await session.scalars(select(ModerationCase).where(
+        or_(
+            ModerationCase.status == "pending",
+            ModerationCase.created_at >= window_start,
+            ModerationCase.decided_at >= window_start,
+        )
+    ))).all()
+    rows = [
+        CaseRow(
+            status=case.status,
+            verification_level=case.verification_level,
+            created_at=case.created_at,
+            decided_at=case.decided_at,
+            decision=case.decision,
+        )
+        for case in cases
+    ]
+    return summarize(rows, range_key)
 
 
 @router.get("/cases", response_model=list[ModerationCaseRead])

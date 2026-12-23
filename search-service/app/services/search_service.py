@@ -8,6 +8,7 @@ import logging
 import base64
 import re
 import asyncio
+from datetime import datetime, timezone
 from typing import Any
 
 import redis.asyncio as aioredis
@@ -19,6 +20,55 @@ from app.services.geocoding import geocoder
 
 logger = logging.getLogger(__name__)
 settings = get_settings()
+
+# Подписи сфер бизнеса — те же, что видит пользователь в фильтре catalog.html.
+# Поиск по тексту «кафе», «салон», «айти» находит код сферы, а не только название объявления.
+BUSINESS_TYPE_LABELS: dict[str, str] = {
+    "food": "Рестораны, кафе, бары",
+    "retail": "Магазины, лавки",
+    "services": "Салоны, мастерские",
+    "beauty": "Салоны красоты, барбершопы, фитнес",
+    "entertainment": "Развлечения и досуг",
+    "education": "Образование",
+    "logistics": "ПВЗ и логистика",
+    "auto": "Автобизнес (СТО, автомойки, прокат)",
+    "hospitality": "Хостелы, мини-отели",
+    "manufacturing": "Производство и ремесло",
+    "itd": "Айти студии, агентства",
+    "vending": "Вендинг и автоматизированные точки",
+    "other": "Другое",
+}
+
+
+def _business_types_matching(text: str) -> list[str]:
+    """Return sphere codes whose visible label contains the typed words (case-insensitive)."""
+    needle = text.strip().lower()
+    if not needle:
+        return []
+    return [code for code, label in BUSINESS_TYPE_LABELS.items() if needle in label.lower()]
+
+
+def _text_query_criteria(q: str) -> dict[str, Any]:
+    """Free-text search over name, description, city and sphere label.
+
+    MongoDB rejects a $text clause nested inside $or ("No query solutions"), so the name and
+    description are matched as case-insensitive substrings like the city. The sphere is matched
+    through its code (the label the user sees is translated to codes in BUSINESS_TYPE_LABELS).
+    All conditions are OR-ed together.
+    """
+    text = q.strip()
+    if not text:
+        return {}
+    pattern = re.escape(text)
+    conditions: list[dict[str, Any]] = [
+        {"business_name": {"$regex": pattern, "$options": "i"}},
+        {"short_description": {"$regex": pattern, "$options": "i"}},
+        {"location.city": {"$regex": pattern, "$options": "i"}},
+    ]
+    codes = _business_types_matching(text)
+    if codes:
+        conditions.append({"business_type": {"$in": codes}})
+    return {"$or": conditions}
 
 
 class SearchService:
@@ -130,7 +180,11 @@ class SearchService:
             if await self._blocked_sellers.find_one({"_id": seller_id}):
                 logger.info("Ignoring catalog upsert for blocked seller=%s", seller_id)
                 return
-            catalog_update = {"$set": {**public, "seller_id": seller_id, "status": "published"}}
+            # $min keeps the first publication time; a repeated event must not move it forward.
+            catalog_update = {
+                "$set": {**public, "seller_id": seller_id, "status": "published"},
+                "$min": {"published_at": datetime.now(timezone.utc)},
+            }
             if not point:
                 catalog_update["$unset"] = {"location_point": "", "coordinate_precision": ""}
             await self._catalog.update_one(
@@ -201,7 +255,7 @@ class SearchService:
             raise RuntimeError("MongoDB catalog is not connected")
         criteria: dict[str, Any] = {"status": "published"}
         if q:
-            criteria["$text"] = {"$search": q}
+            criteria.update(_text_query_criteria(q))
         for field, value in (
             ("business_type", business_type),
             ("deal_composition", deal_composition),
@@ -239,10 +293,11 @@ class SearchService:
                 else:
                     field = "sale_price"
                     operator = "$gt" if sort == "price_asc" else "$lt"
-                    criteria["$or"] = [
+                    # Own $and clause: a text-search $or already lives in criteria and must not be overwritten.
+                    criteria.setdefault("$and", []).append({"$or": [
                         {field: {operator: cursor_value["price"]}},
                         {field: cursor_value["price"], "_id": {"$gt": last_id}},
-                    ]
+                    ]})
             except (ValueError, KeyError, TypeError) as exc:
                 raise ValueError("Invalid catalog cursor") from exc
         rows = await self._catalog.find(criteria).sort(ordering).limit(limit + 1).to_list(limit + 1)
@@ -258,6 +313,17 @@ class SearchService:
                 value["price"] = last.get("sale_price", 0)
             next_cursor = base64.urlsafe_b64encode(json.dumps(value).encode()).decode().rstrip("=")
         return {"items": items, "next_cursor": next_cursor}
+
+    async def catalog_rows_for_analytics(self, window_start: datetime) -> list[dict[str, Any]]:
+        """Only three fields are read for analytics: no prices, descriptions, photos or seller data."""
+        if self._catalog is None:
+            raise RuntimeError("MongoDB catalog is not connected")
+        projection = {"business_type": 1, "verification_status": 1, "published_at": 1, "_id": 0}
+        cursor = self._catalog.find(
+            {"status": "published", "$or": [{"published_at": {"$gte": window_start}}, {"published_at": None}]},
+            projection,
+        )
+        return [row async for row in cursor]
 
     async def get_business(self, listing_id: str) -> dict[str, Any] | None:
         """Return one published catalog record (the index contains public fields only)."""
@@ -295,7 +361,7 @@ class SearchService:
         filters = filters or {}
         criteria: dict[str, Any] = {"status": "published"}
         if filters.get("q"):
-            criteria["$text"] = {"$search": filters["q"]}
+            criteria.update(_text_query_criteria(str(filters["q"])))
         for field in ("business_type", "deal_composition", "property_type", "property_condition", "transfer_method", "revenue_trend"):
             value = filters.get(field)
             if isinstance(value, list):

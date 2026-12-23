@@ -53,11 +53,10 @@ class ModerationService:
         case.listing_snapshot = case_snapshot
         if body.verdict == "approve":
             case.status = "approved"
-            case.verification_level = (
-                "deep"
-                if SENSITIVE_DOCUMENT_FIELDS.intersection(case.document_refs)
-                else "basic"
-            )
+            # Модератор выбирает уровень проверки. Паспорт требует глубокую проверку
+            # независимо от выбора, поэтому уровень не опускается ниже «deep».
+            requires_deep = bool(SENSITIVE_DOCUMENT_FIELDS.intersection(case.document_refs))
+            case.verification_level = "deep" if requires_deep or body.verification_level == "deep" else "basic"
             self._add_listing_event("moderation.listing.approved", case)
         else:
             case.status = "rejected"

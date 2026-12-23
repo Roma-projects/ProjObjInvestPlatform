@@ -20,8 +20,11 @@ $secretNames = @(
     'LISTING_DB_PASSWORD', 'MODERATION_DB_PASSWORD', 'ANALYTIC_AI_DB_PASSWORD',
     'MESSAGING_DB_PASSWORD', 'TINODE_DB_PASSWORD', 'TINODE_AUTH_BRIDGE_SECRET',
     'AUTH_GATEWAY_SECRET', 'LISTING_GATEWAY_SECRET', 'SEARCH_GATEWAY_SECRET',
-    'MODERATION_GATEWAY_SECRET', 'MESSAGING_GATEWAY_SECRET', 'NOTIFICATION_GATEWAY_SECRET',
+    'MODERATION_GATEWAY_SECRET', 'ANALYTICS_GATEWAY_SECRET', 'ALERTMANAGER_WEBHOOK_TOKEN',
+    'MESSAGING_GATEWAY_SECRET', 'NOTIFICATION_GATEWAY_SECRET',
     'AUTH_MODERATION_SECRET', 'LISTING_MODERATION_SECRET', 'MONGO_ROOT_PASSWORD',
+    'CLICKHOUSE_ADMIN_PASSWORD', 'CLICKHOUSE_WRITER_PASSWORD', 'CLICKHOUSE_READER_PASSWORD',
+    
     'SEARCH_MONGO_PASSWORD', 'ANALYTIC_SCRIPTS_MONGO_PASSWORD', 'PARSERS_MONGO_PASSWORD',
     'MESSAGING_MONGO_PASSWORD', 'NOTIFICATION_MONGO_PASSWORD', 'GATEWAY_REDIS_PASSWORD',
     'AUTH_REDIS_PASSWORD', 'SEARCH_REDIS_PASSWORD', 'ANALYTIC_AI_REDIS_PASSWORD'
@@ -52,12 +55,12 @@ try {
 # Tinode API signing key material and a matching non-root client key.
 $tinodeKeyNames = @('TINODE_API_KEY_SALT', 'TINODE_UID_ENCRYPTION_KEY', 'TINODE_AUTH_TOKEN_KEY')
 foreach ($name in $tinodeKeyNames) {
-    $matches = @()
+    $matchIndexes = @()
     for ($i = 0; $i -lt $lines.Count; $i++) {
-        if ($lines[$i] -match ('^' + [regex]::Escape($name) + '=')) { $matches += $i }
+        if ($lines[$i] -match ('^' + [regex]::Escape($name) + '=')) { $matchIndexes += $i }
     }
-    if ($matches.Count -gt 1) { throw "Duplicate $name entries in $envPath." }
-    $index = if ($matches.Count -eq 1) { $matches[0] } else { -1 }
+    if ($matchIndexes.Count -gt 1) { throw "Duplicate $name entries in $envPath." }
+    $index = if ($matchIndexes.Count -eq 1) { $matchIndexes[0] } else { -1 }
     $mustGenerate = $Rotate -or $index -lt 0 -or $lines[$index] -match '=replace-with'
     if ($mustGenerate) {
         $byteCount = if ($name -eq 'TINODE_UID_ENCRYPTION_KEY') { 16 } else { 32 }

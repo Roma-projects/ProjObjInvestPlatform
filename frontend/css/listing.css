@@ -36,6 +36,22 @@
 }
 .listing--guest .page-head__bell { display: none; }
 
+/* Пока объявление грузится (aria-busy="true" выставляет app.js), шаблонные значения в HTML
+   (галерея, продавец, цена, вкладки) не показываются: видно только состояние загрузки.
+   visibility сохраняет высоту блоков, поэтому после загрузки вёрстка не прыгает. */
+[data-listing-page][aria-busy="true"] .listing__top,
+[data-listing-page][aria-busy="true"] .tabs-card {
+  visibility: hidden;
+}
+[data-listing-page][aria-busy="true"]::after {
+  content: "Загрузка объявления…";
+  display: block;
+  padding: 48px 0;
+  text-align: center;
+  color: var(--color-label);
+  font: 500 16px/1.4 var(--font-display);
+}
+
 /* ==========================================================================
    Верх: карточка объявления + продавец
    ========================================================================== */

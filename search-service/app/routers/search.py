@@ -2,9 +2,12 @@
 Описывает HTTP-маршруты этой части API и связывает адреса и методы запросов с функциями-обработчиками.
 """
 
+from datetime import datetime, timedelta, timezone
+
 from fastapi import APIRouter, Depends, HTTPException, Query
 
 from app.dependencies import require_gateway
+from app.services.catalog_analytics import RANGE_HOURS, CatalogRow, summarize_catalog
 from app.schemas.search import (
     CatalogQueryRequest,
     CatalogMapRequest,
@@ -15,6 +18,31 @@ from app.schemas.search import (
 from app.services.search_service import search_service
 
 router = APIRouter(prefix="/api/v1/search", tags=["search"], dependencies=[Depends(require_gateway)])
+
+
+def _as_aware(value: datetime | None) -> datetime | None:
+    """Mongo returns naive UTC datetimes; the analytics math compares aware values only."""
+    if value is None:
+        return None
+    return value if value.tzinfo else value.replace(tzinfo=timezone.utc)
+
+
+@router.get("/analytics/summary")
+async def catalog_analytics_summary(
+    range_key: str = Query(default="7d", alias="range", pattern="^(24h|7d|30d)$"),
+) -> dict:
+    """Catalog metrics for moderators. The gateway enforces the moderator role on this path."""
+    window_start = datetime.now(timezone.utc) - timedelta(hours=RANGE_HOURS[range_key])
+    raw = await search_service.catalog_rows_for_analytics(window_start)
+    rows = [
+        CatalogRow(
+            business_type=item.get("business_type"),
+            verification_status=item.get("verification_status"),
+            published_at=_as_aware(item.get("published_at")),
+        )
+        for item in raw
+    ]
+    return summarize_catalog(rows, range_key)
 
 
 @router.get("/catalog")

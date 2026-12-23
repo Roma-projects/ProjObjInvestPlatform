@@ -29,7 +29,8 @@
 | Messaging (`8000`) | Принимает сообщения из `messaging.in`, координирует работу клиента с Tinode | `messaging_db` / `messaging_app` в PostgreSQL; внутренние Auth/Gateway endpoints; отдельные Tinode credentials |
 | Tinode (`6060`, HTTPS внутри) | Хранит и обслуживает диалоги, сообщения и медиа; Nginx проверяет внутренний сертификат | `tinode_db` / `tinode_app` в PostgreSQL; `messaging_uploads`; внутренний TLS |
 | Notification (`8000`) | Хранит in-app уведомления; выдаёт авторизованный WebSocket через короткоживущий одноразовый ticket | MongoDB `notification_db` / `notification_app`; RabbitMQ; WebSocket наружу только через Nginx |
-| Analytics (`8000`) | Метрики Prometheus и активные оповещения Alertmanager; дашборд доступен только модераторам, сбор навигации — через Gateway | Prometheus и Alertmanager доступны только внутри `backend`; TSDB ограничена временем и объёмом хранения; webhook события пишет в журнал Analytics |
+| Analytics (`8000`) | Метрики Prometheus и активные оповещения Alertmanager; дашборд доступен только модераторам, сбор навигации — через Gateway; сохраняет исторические снимки в ClickHouse | Prometheus и Alertmanager доступны только внутри `backend`; TSDB ограничена временем и объёмом хранения; снимки в ClickHouse хранятся 365 дней; webhook события пишет в журнал Analytics |
+| ClickHouse (`8123`, внутренний) | Хранит исторические снимки аналитики (сервисы, посещения страниц, счётчики пользователей и объявлений) | `clickhouse_data`; учётки писателя и читателя разделены, см. [analytics-service/README.md](analytics-service/README.md) |
 | Prometheus (`9090`, внутренний) | Сбор `/metrics`, запросы дашборда и вычисление правил оповещения | `prometheus_data`; по умолчанию хранение до 15 дней и `10GB` TSDB; порт не публикуется на хост |
 | Alertmanager (`9093`, внутренний) | Группировка и доставка событий во внутренний webhook Analytics; внешние каналы не настроены | `alertmanager_data`, токен webhook в `alertmanager_secrets`; порт не публикуется на хост |
 | PostgreSQL 15 | Реляционные данные Auth, Listing, Moderation, Analytic AI, Messaging и Tinode | Отдельная БД и непривилегированная роль на сервис; TLS включён на сервере; именованный volume `postgres_data` |
@@ -100,6 +101,8 @@ flowchart LR
   subgraph monitoring["Внутренний мониторинг"]
     Prometheus["Сбор метрик и правила"] -->|"сработавшие правила"| Alertmanager["Группировка и доставка"]
   end
+  Analytics -->|"снимки раз в 5 мин: писатель"| ClickHouse[("ClickHouse: история")]
+  Analytics -->|"чтение истории: читатель"| ClickHouse
   Analytics -->|"PromQL и GET активных оповещений"| Prometheus
   Analytics -->|"GET текущего списка"| Alertmanager
   Alertmanager -->|"Bearer webhook: имя, уровень, сервис, состояние"| Analytics

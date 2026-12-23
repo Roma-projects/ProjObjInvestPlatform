@@ -60,7 +60,8 @@ services:
       MESSAGING_URL: ${MESSAGING_SERVICE_URL:-http://messaging-service:8000}
       MODERATION_URL: ${MODERATION_SERVICE_URL:-http://moderation-service:8000}
       ANALYTICS_URL: http://analytics-service:8000
-      AUTH_RATE_LIMIT_PER_MINUTE: ${AUTH_RATE_LIMIT_PER_MINUTE:-15}
+      RATE_LIMIT_PER_MINUTE: ${RATE_LIMIT_PER_MINUTE:-300}
+      AUTH_RATE_LIMIT_PER_MINUTE: ${AUTH_RATE_LIMIT_PER_MINUTE:-30}
       UPLOAD_RATE_LIMIT_PER_MINUTE: ${UPLOAD_RATE_LIMIT_PER_MINUTE:-10}
     depends_on:
       redis:
@@ -112,6 +113,7 @@ services:
       AVATAR_UPLOAD_DIR: /auth_avatars
       GATEWAY_SHARED_SECRET: ${AUTH_GATEWAY_SECRET:?Set AUTH_GATEWAY_SECRET in the root .env file}
       MODERATION_SERVICE_SHARED_SECRET: ${AUTH_MODERATION_SECRET:?Set AUTH_MODERATION_SECRET in the root .env file}
+      ANALYTICS_AUTH_SECRET: ${ANALYTICS_AUTH_SECRET:?Set ANALYTICS_AUTH_SECRET in the root .env file}
     depends_on:
       postgres:
         condition: service_healthy
@@ -149,6 +151,7 @@ services:
       NOMINATIM_USER_AGENT: ${NOMINATIM_USER_AGENT:-real-estate-aggregator/1.0}
       GATEWAY_SHARED_SECRET: ${LISTING_GATEWAY_SECRET:?Set LISTING_GATEWAY_SECRET in the root .env file}
       MODERATION_SERVICE_SHARED_SECRET: ${LISTING_MODERATION_SECRET:?Set LISTING_MODERATION_SECRET in the root .env file}
+      ANALYTICS_LISTING_SECRET: ${ANALYTICS_LISTING_SECRET:?Set ANALYTICS_LISTING_SECRET in the root .env file}
     volumes:
       - public_uploads:/public_uploads
       - private_uploads:/private_uploads
@@ -455,6 +458,31 @@ services:
     networks: [backend]
     restart: unless-stopped
 
+  # ClickHouse keeps analytics history beyond Prometheus retention (15 days). Internal network only:
+  # no published ports. The writer and reader users are created by docker/clickhouse/init/01-users.sh.
+  clickhouse:
+    image: clickhouse/clickhouse-server:26.11-alpine
+    security_opt: ["no-new-privileges:true"]
+    environment:
+      CLICKHOUSE_DB: analytics
+      CLICKHOUSE_USER: ${CLICKHOUSE_ADMIN_USER:-default}
+      CLICKHOUSE_PASSWORD: ${CLICKHOUSE_ADMIN_PASSWORD:?Set CLICKHOUSE_ADMIN_PASSWORD in the root .env file}
+      CLICKHOUSE_WRITER_PASSWORD: ${CLICKHOUSE_WRITER_PASSWORD:?Set CLICKHOUSE_WRITER_PASSWORD in the root .env file}
+      CLICKHOUSE_READER_PASSWORD: ${CLICKHOUSE_READER_PASSWORD:?Set CLICKHOUSE_READER_PASSWORD in the root .env file}
+      CLICKHOUSE_DEFAULT_ACCESS_MANAGEMENT: "1"
+    ulimits:
+      nofile: {soft: 262144, hard: 262144}
+    volumes:
+      - clickhouse_data:/var/lib/clickhouse
+      - ./docker/clickhouse/init:/docker-entrypoint-initdb.d:ro
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:8123/ping || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+    networks: [backend]
+    restart: unless-stopped
+
   analytics-service:
     build:
       context: .
@@ -462,8 +490,20 @@ services:
     <<: *app-hardening
     environment:
       GATEWAY_SHARED_SECRET: ${ANALYTICS_GATEWAY_SECRET:?Set ANALYTICS_GATEWAY_SECRET in the root .env file}
+      ANALYTICS_AUTH_SECRET: ${ANALYTICS_AUTH_SECRET:?Set ANALYTICS_AUTH_SECRET in the root .env file}
+      ANALYTICS_LISTING_SECRET: ${ANALYTICS_LISTING_SECRET:?Set ANALYTICS_LISTING_SECRET in the root .env file}
+      CLICKHOUSE_URL: http://clickhouse:8123
+      CLICKHOUSE_DB: analytics
+      CLICKHOUSE_USER: analytics_writer
+      CLICKHOUSE_PASSWORD: ${CLICKHOUSE_WRITER_PASSWORD:?Set CLICKHOUSE_WRITER_PASSWORD in the root .env file}
+      CLICKHOUSE_READER_USER: analytics_reader
+      CLICKHOUSE_READER_PASSWORD: ${CLICKHOUSE_READER_PASSWORD:?Set CLICKHOUSE_READER_PASSWORD in the root .env file}
+      ANALYTICS_SNAPSHOT_INTERVAL_SECONDS: ${ANALYTICS_SNAPSHOT_INTERVAL_SECONDS:-300}
+      AUTH_SERVICE_URL: http://auth-service:8000
+      LISTING_SERVICE_URL: http://listing-service:8000
       PROMETHEUS_URL: http://prometheus:9090
       ALERTMANAGER_URL: http://alertmanager:9093
+      DOCKER_LOGS_PROXY_URL: http://docker-logs-proxy:2375
     volumes:
       - alertmanager_secrets:/run/secrets:ro
     depends_on:
@@ -471,12 +511,56 @@ services:
         condition: service_started
       alertmanager-secret-init:
         condition: service_completed_successfully
+      docker-logs-proxy:
+        condition: service_started
+      clickhouse:
+        condition: service_healthy
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health')"]
       interval: 10s
       timeout: 3s
       retries: 10
-    networks: [backend]
+    networks: [backend, docker_logs]
+    restart: unless-stopped
+
+  # Read-only Docker API proxy for container log reads. The raw socket is mounted ONLY here.
+  # POST=0 blocks every mutating request; only the container list and logs endpoints are enabled.
+  docker-logs-proxy:
+    image: tecnativa/docker-socket-proxy:0.3
+    environment:
+      CONTAINERS: 1
+      POST: 0
+      INFO: 0
+      IMAGES: 0
+      NETWORKS: 0
+      VOLUMES: 0
+      EXEC: 0
+      BUILD: 0
+      COMMIT: 0
+      CONFIGS: 0
+      DISTRIBUTION: 0
+      GRPC: 0
+      NODES: 0
+      PLUGINS: 0
+      SERVICES: 0
+      SESSION: 0
+      SWARM: 0
+      SYSTEM: 0
+      TASKS: 0
+      VERSION: 1
+      PING: 1
+      LOG_LEVEL: notice
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+      # Template and error pages copied from the pinned image; mounted read-only inside a writable tmpfs dir.
+      - ./docker/docker-socket-proxy/haproxy.cfg.template:/usr/local/etc/haproxy/haproxy.cfg.template:ro
+      - ./docker/docker-socket-proxy/errors:/usr/local/etc/haproxy/errors:ro
+    read_only: true
+    # The entrypoint renders haproxy.cfg into /usr/local/etc/haproxy at start; only this dir and /run are writable.
+    tmpfs: ["/run:rw,noexec,nosuid,size=8m", "/usr/local/etc/haproxy:rw,noexec,nosuid,size=4m"]
+    security_opt: ["no-new-privileges:true"]
+    cap_drop: [ALL]
+    networks: [docker_logs]
     restart: unless-stopped
 
   prometheus:
@@ -755,6 +839,7 @@ services:
 
 volumes:
   postgres_data:
+  clickhouse_data:
   mongo_data:
   redis_data:
   rabbitmq_data:
@@ -772,5 +857,8 @@ volumes:
 networks:
   edge:
   backend:
+  # Internal-only network: the Docker socket proxy and analytics-service talk here; no internet egress.
+  docker_logs:
+    internal: true
 
 

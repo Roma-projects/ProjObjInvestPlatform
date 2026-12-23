@@ -532,8 +532,22 @@ class BusinessListingService:
         return to_response(row)
 
 
+_outbox_wakeup: asyncio.Event | None = None
+
+
+def wake_outbox_dispatcher() -> None:
+    """Ask the dispatcher to publish now (called right after a commit). Safe if it is not running."""
+    if _outbox_wakeup is not None:
+        _outbox_wakeup.set()
+
+
 async def run_outbox_dispatcher(stop: asyncio.Event) -> None:
-    """Publish committed events; a stable event ID lets consumers safely deduplicate retries."""
+    """Publish committed events; a stable event ID lets consumers safely deduplicate retries.
+
+    Polls every second as a fallback; a commit that creates events wakes it immediately.
+    """
+    global _outbox_wakeup
+    _outbox_wakeup = asyncio.Event()
     while not stop.is_set():
         try:
             async with AsyncSessionLocal() as session:
@@ -564,6 +578,7 @@ async def run_outbox_dispatcher(stop: asyncio.Event) -> None:
         except Exception:
             logger.exception("Outbox dispatch cycle failed")
         try:
-            await asyncio.wait_for(stop.wait(), timeout=1.0)
+            await asyncio.wait_for(_outbox_wakeup.wait(), timeout=1.0)
         except TimeoutError:
             pass
+        _outbox_wakeup.clear()

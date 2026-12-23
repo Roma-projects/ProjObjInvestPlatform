@@ -78,6 +78,8 @@ Email, Telegram, Slack и другие внешние каналы сейчас 
 | `GET /metrics` | Метрики самого сервиса | Внутренний scrape Prometheus |
 | `GET /api/v1/analytics/dashboard` | Текущие показатели и история | Только Gateway и роль `moderator` |
 | `GET /api/v1/analytics/alerts` | Текущий список Alertmanager | Только Gateway и роль `moderator` |
+| `GET /api/v1/analytics/history/services/{service}?days=7` | Сохранённые снимки одного сервиса из ClickHouse (имя проверяется по whitelist, `days` 1–365) | Только Gateway и роль `moderator` |
+| `GET /api/v1/analytics/history/business?days=30` | Сохранённые счётчики пользователей и объявлений и дневные посещения страниц | Только Gateway и роль `moderator` |
 | `POST /api/v1/analytics/client-navigation` | Ограниченные времена навигации браузера | Gateway; пользовательская сессия не требуется |
 | `POST /internal/alerts` | Webhook Alertmanager | Только правильный Bearer-секрет |
 
@@ -95,3 +97,23 @@ Prometheus хранит данные не дольше 15 дней и огран
 - После изменения `PROMETHEUS_RETENTION_SIZE`: `docker compose up -d prometheus`.
 
 Prometheus и Alertmanager используют volumes `prometheus_data` и `alertmanager_data`. Обычный перезапуск сервисов не должен удалять эти volumes.
+
+### История в ClickHouse
+
+Prometheus хранит ряды 15 дней, поэтому для истории за больший период Analytics сохраняет снимки в ClickHouse (`clickhouse`, образ `clickhouse/clickhouse-server:26.11-alpine`, БД `analytics`):
+
+- `service_metric_snapshots` — по каждому сервису: RPS, доля 5xx, p95 в миллисекундах (NULL, если данных нет), признак `up`;
+- `page_visit_snapshots` — число визитов по страницам;
+- `business_snapshots` — счётчики пользователей, новых за окно, объявлений по статусам и число авторов.
+
+Сборщик (`app/collector.py`) делает снимок каждые `ANALYTICS_SNAPSHOT_INTERVAL_SECONDS` (по умолчанию 300 с). Источники читаются независимо: если Prometheus или внутренний API auth/listing недоступен, остальные снимки всё равно пишутся, а в журнале остаётся только тип ошибки. Если ClickHouse недоступен, API продолжает работать, а сборщик повторяет попытку на следующем интервале. Таблицы создаются при первом снимке (`CREATE TABLE IF NOT EXISTS`), срок хранения — 365 дней.
+
+Учётные записи ClickHouse разделены, пароли берутся из root `.env` (`CLICKHOUSE_ADMIN_PASSWORD`, `CLICKHOUSE_WRITER_PASSWORD`, `CLICKHOUSE_READER_PASSWORD`; генератор `scripts/generate-local-secrets.ps1` создаёт их, если значения отсутствуют):
+
+- `analytics_writer` — `INSERT` и `CREATE TABLE` только в `analytics`; используется сборщиком;
+- `analytics_reader` — `SELECT` только в `analytics`; используется API истории;
+- `default` — администратор, только для первичной настройки через `docker/clickhouse/init/01-users.sh`.
+
+Учётки создаются скриптом при первом запуске пустого тома `clickhouse_data`. Если пароль поменяли, пересоздайте том (`docker compose down` с удалением `clickhouse_data`) — существующие пользователи скрипт не перезаписывает.
+
+Проверено на живом стеке: писатель создаёт таблицы и вставляет строки; читатель читает, но получает `ACCESS_DENIED` на `INSERT` и `CREATE TABLE`; ни один из пользователей не читает `system.users`. Тесты (`tests/test_snapshots_and_history.py`) проверяют форму строк относительно DDL, отсутствие персональных полей, проверку whitelist сервиса и параметризацию SQL.

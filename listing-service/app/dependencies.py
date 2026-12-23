@@ -22,6 +22,13 @@ async def require_gateway(request: Request) -> None:
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="API Gateway required")
 
 
+async def require_analytics_service(request: Request) -> None:
+    """Only the analytics service may read aggregate listing counters (separate secret)."""
+    supplied = request.headers.get("X-Analytics-Token", "")
+    if not hmac.compare_digest(supplied, settings.analytics_listing_secret):
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Analytics service required")
+
+
 async def get_current_user_uuid(request: Request) -> UUID:
     """Read the authenticated UUID injected by Gateway after its JWT checks."""
     user_id = request.headers.get("X-Authenticated-User-ID", "")

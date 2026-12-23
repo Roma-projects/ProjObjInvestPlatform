@@ -15,7 +15,7 @@ from app.rabbitmq.publisher import publisher
 from app.rabbitmq.results_consumer import results_consumer
 from app.rabbitmq.moderation_consumer import moderation_consumer
 from app.routers import business_listings as business_listings_router
-from app.services.business_listing_service import run_outbox_dispatcher
+from app.services.business_listing_service import run_outbox_dispatcher, wake_outbox_dispatcher
 from shared.observability import instrument_app
 
 settings = get_settings()
@@ -43,6 +43,7 @@ async def lifespan(_app: FastAPI):
     dispatcher_task = asyncio.create_task(run_outbox_dispatcher(stop_dispatcher))
     yield
     stop_dispatcher.set()
+    wake_outbox_dispatcher()
     await dispatcher_task
     await results_consumer.stop()
     await moderation_consumer.stop()

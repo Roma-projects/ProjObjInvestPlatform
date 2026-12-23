@@ -36,8 +36,8 @@ import {
   removeFromCatalog,
 } from '../src/services/moderation.js';
 import { getPublishedListing, getSellerListings, search, searchMap } from '../src/services/search.js';
-import { getAnalyticsAlerts, getAnalyticsDashboard } from '../src/services/analytics.js';
 import { recordClientNavigation } from '../src/services/analytics.js';
+import { startAnalytics } from './analytics/analytics.js';
 import {
   getConversations,
   provisionTinodeAccount,
@@ -838,48 +838,45 @@ function bindCatalog() {
   if (location.pathname.endsWith('/catalog.html')) loadCatalog(form);
 }
 
-async function applyModeratorCatalogNavigation() {
-  if (loadedUser?.role !== 'moderator') return;
+/**
+ * Навигация по роли. Сайдбар скрыт CSS-правилом (app.css), пока data-app-role не выставлен,
+ * поэтому пользователь никогда не видит навигацию другой роли: сначала готовится нужный сайдбар,
+ * затем атрибут открывает его. Права доступа по-прежнему проверяются только на сервере.
+ */
+const MODERATOR_NAV_SOURCE = 'moderation-queue.html';
+
+async function loadModeratorNavigation() {
+  const response = await fetch(MODERATOR_NAV_SOURCE, { credentials: 'same-origin' });
+  if (!response.ok) throw new Error('Не удалось загрузить навигацию модератора');
+  const page = new DOMParser().parseFromString(await response.text(), 'text/html');
+  return $('.sidebar .nav', page);
+}
+
+async function applyRoleNavigation() {
   const nav = $('.sidebar .nav');
-  if (!nav || nav.dataset.moderatorNavigation === 'true') return;
-  try {
-    const response = await fetch('moderation-queue.html', { credentials: 'same-origin' });
-    if (!response.ok) return;
-    const page = new DOMParser().parseFromString(await response.text(), 'text/html');
-    const moderatorNav = $('.sidebar .nav', page);
-    if (!moderatorNav) return;
-    const catalogLink = [...moderatorNav.querySelectorAll('.nav__link')]
-      .find((link) => link.getAttribute('href') === 'catalog.html');
-    const moderatorFavorites = [...moderatorNav.querySelectorAll('.nav__link')]
-      .find((link) => link.getAttribute('href') === 'moderator-favorites.html');
-    moderatorNav.querySelectorAll('.nav__link').forEach((link) => {
-      link.classList.remove('nav__link--active');
-      link.removeAttribute('aria-current');
-    });
-    const currentHref = pageName();
-    const currentLink = moderatorNav.querySelector(`.nav__link[href="${currentHref}"]`);
-    (currentLink || catalogLink)?.classList.add('nav__link--active');
-    (currentLink || catalogLink)?.setAttribute('aria-current', 'page');
-    if (moderatorFavorites) moderatorFavorites.href = 'moderator-favorites.html';
-    if (currentHref === 'moderator-profile.html' && !moderatorFavorites) {
-      const profileLink = [...moderatorNav.querySelectorAll('.nav__link')]
-        .find((link) => link.getAttribute('href') === 'moderator-profile.html');
-      if (profileLink) {
-        const favoritesLink = document.createElement('a');
-        favoritesLink.className = 'nav__link';
-        favoritesLink.href = 'moderator-favorites.html';
-        const label = document.createElement('span');
-        label.className = 'nav__text';
-        label.textContent = 'Избранное';
-        favoritesLink.append(label);
-        profileLink.before(favoritesLink);
+  // Moderator pages already ship the moderator navigation in their HTML: no network swap, no flicker.
+  const hasModeratorNavigation = Boolean(nav?.querySelector('.nav__link[href="moderation-queue.html"]'));
+  if (loadedUser?.role === 'moderator' && nav && nav.dataset.roleNavigation !== 'moderator' && !hasModeratorNavigation) {
+    try {
+      const moderatorNav = await loadModeratorNavigation();
+      if (moderatorNav) {
+        const currentHref = pageName();
+        moderatorNav.querySelectorAll('.nav__link').forEach((link) => {
+          link.classList.remove('nav__link--active');
+          link.removeAttribute('aria-current');
+        });
+        const activeLink = moderatorNav.querySelector(`.nav__link[href="${currentHref}"]`)
+          || moderatorNav.querySelector('.nav__link[href="catalog.html"]');
+        activeLink?.classList.add('nav__link--active');
+        activeLink?.setAttribute('aria-current', 'page');
+        moderatorNav.dataset.roleNavigation = 'moderator';
+        nav.replaceWith(moderatorNav);
       }
+    } catch {
+      // Keep the user navigation if the moderator template cannot be loaded.
     }
-    moderatorNav.dataset.moderatorNavigation = 'true';
-    nav.replaceWith(moderatorNav);
-  } catch {
-    // Keep the existing catalog navigation if its moderator template is unavailable.
   }
+  document.documentElement.dataset.appRole = loadedUser ? (loadedUser.role === 'moderator' ? 'moderator' : 'user') : 'guest';
 }
 
 function createListingCardTemplate() {
@@ -2662,6 +2659,46 @@ function formatCompactMoney(value) {
   return `${new Intl.NumberFormat('ru-RU', { notation: 'compact', maximumFractionDigits: 1 }).format(amount)} ₽`;
 }
 
+/**
+ * Публичная карточка берётся из каталога (search-service). Каталог обновляется асинхронно
+ * после одобрения модерацией, поэтому сразу после публикации владелец может получить 404.
+ * Владельцу (есть сессия) в этом случае отдаём собственное объявление из listing-service:
+ * сервер сам проверяет владельца (user_id из JWT) и не раскрывает чужие черновики.
+ * Ожидание индексации — короткий backoff только для собственного объявления в статусе публикации.
+ */
+const CATALOG_RETRY_DELAYS_MS = [500, 1000, 2000];
+
+function wait(ms) {
+  return new Promise((resolve) => { setTimeout(resolve, ms); });
+}
+
+async function loadListingForDetail(id) {
+  try {
+    return await getPublishedListing(id);
+  } catch (error) {
+    if (error.status !== 404) throw error;
+    if (!loadedUser) throw error;
+  }
+  let own;
+  try {
+    own = await getListing(id);
+  } catch {
+    throw new Error('Объявление не найдено');
+  }
+  if (own.status !== 'published' && own.status !== 'on_moderation') {
+    throw new Error('Объявление не опубликовано');
+  }
+  for (const delay of CATALOG_RETRY_DELAYS_MS) {
+    await wait(delay);
+    try {
+      return await getPublishedListing(id);
+    } catch (error) {
+      if (error.status !== 404) throw error;
+    }
+  }
+  return own;
+}
+
 async function loadListingDetail() {
   const listingPage = $('[data-listing-page]');
   listingPage?.setAttribute('aria-busy', 'true');
@@ -2697,7 +2734,7 @@ async function loadListingDetail() {
     return notify(message, 'error');
   }
   try {
-    const item = await getPublishedListing(id);
+    const item = await loadListingForDetail(id);
     const title = item.business_name || 'Бизнес на продаже';
     document.title = `${title} — MieroVenture`;
     const city = item.location?.city || item.city || '';
@@ -2822,6 +2859,9 @@ async function loadListingDetail() {
     document.title = 'Объявление не найдено — MieroVenture';
     listingPage?.setAttribute('aria-busy', 'false');
     notify(message, 'error');
+  } finally {
+    // Safety net: never leave the card hidden if an unexpected error escaped the branches above.
+    listingPage?.setAttribute('aria-busy', 'false');
   }
 }
 
@@ -2909,7 +2949,8 @@ async function loadModerationQueue() {
   const { makeRiskSparkline } = await import('./moderation-reports.js');
   const list = $('.queue__list');
   if (!list) return [];
-  const template = $('li', list);
+  // Card markup lives in <template>, so the list is empty until real data arrives (no placeholder flash).
+  const template = document.getElementById('queue-card-template')?.content.querySelector('li') || null;
   list.replaceChildren();
   const loading = document.createElement('li');
   loading.append(emptyState('Загрузка очереди…'));
@@ -3632,6 +3673,7 @@ async function bindModerationDetail() {
       if (!approve && (!reason || reason.trim().length < 3)) return;
       try {
         const verificationLevel = button.classList.contains('decision--outline') ? 'deep' : 'basic';
+        // Кнопка «С глубокой проверкой» имеет класс decision--outline (см. moderation-detail.html).
         await decideModerationCase(id, approve ? 'approve' : 'reject', reason?.trim(), verificationLevel);
         notify(approve ? 'Объявление одобрено.' : 'Объявление отклонено.');
         location.href = 'moderation-queue.html';
@@ -3829,14 +3871,10 @@ function bindGlobalUi() {
     button.setAttribute('aria-expanded', String(open));
   });
   $$('a[href="#"]').forEach((link) => link.addEventListener('click', (event) => event.preventDefault()));
-  $$('a[href="analytics.html"]').forEach((link) => {
-    link.addEventListener('click', (event) => {
-      event.preventDefault();
-      notify('Аналитический API пока не подключён через Gateway.');
-    });
-  });
   $$('a.nav__link').forEach((link) => {
-    if ($('.nav__text', link)?.textContent.includes('Сообщения')) link.href = 'messages.html';
+    if ($('.nav__text', link)?.textContent.includes('Сообщения')) {
+      link.href = loadedUser?.role === 'moderator' ? 'moderator-messages.html' : 'messages.html';
+    }
   });
   document.addEventListener('change', (event) => {
     const target = event.target;
@@ -4231,6 +4269,7 @@ const protectedPages = new Set([
   'moderator-favorites.html',
   'analytics.html',
   'messages.html',
+  'moderator-messages.html',
 ]);
 
 function isListingGuestView() {
@@ -4289,7 +4328,10 @@ function applyListingGuestView() {
 
 async function start() {
   const page = pageName();
-  if (page === 'listing.html') document.documentElement.classList.add('listing-guest-pending');
+  // Guest layout (no sidebar, single column) is applied only when there is no session token.
+  // A logged-in user keeps the normal layout from the first frame, so the page does not jump.
+  // Access control stays on the server: an invalid token still falls back to the guest view.
+  if (page === 'listing.html' && !getAccessToken()) document.documentElement.classList.add('listing-guest-pending');
   let activeUser = loadedUser;
   let userResolved = Boolean(activeUser);
   if (protectedPages.has(page)) {
@@ -4303,7 +4345,7 @@ async function start() {
       if (page === 'listing.html') {
         document.documentElement.classList.remove('listing-guest-pending');
         applyListingGuestView();
-      } else if (page !== 'messages.html') {
+      } else if (page !== 'messages.html' && page !== 'moderator-messages.html') {
         location.replace('index.html');
         return;
       }
@@ -4312,6 +4354,7 @@ async function start() {
       const moderatorPages = new Set([
         'moderation-queue.html', 'moderation-detail.html', 'blacklist.html',
         'moderator-profile.html', 'moderator-favorites.html', 'analytics.html',
+        'moderator-messages.html',
       ]);
       const sellerPages = new Set(['profile.html', 'my-listings.html', 'create-listing.html', 'favorites.html']);
       if (moderatorPages.has(page) && activeUser.role !== 'moderator') {
@@ -4330,14 +4373,14 @@ async function start() {
   if (!userResolved && page !== 'public-profile.html' && !isListingGuestView()) activeUser = await resolveCurrentUser().catch(() => null);
   if (activeUser) {
     loadedUser = activeUser;
-    if (page !== 'messages.html') {
+    if (page !== 'messages.html' && page !== 'moderator-messages.html') {
       void provisionTinodeAccount().catch((error) => console.warn('Tinode provisioning will retry on a later visit:', error.message));
       void refreshMessageBadges();
     }
   }
+  await applyRoleNavigation();
   if (page !== 'public-profile.html' && !isListingGuestView()) await initializeNotificationCenter(activeUser);
   registerAuthForms();
-  await applyModeratorCatalogNavigation();
   bindCatalog();
   bindCreateListing();
   void recordClientNavigation(pageName(), performance.getEntriesByType('navigation')[0]?.duration || 0);
@@ -4351,111 +4394,12 @@ async function start() {
   if (page === 'moderation-queue.html') loadModerationQueue();
   if (page === 'moderation-detail.html') bindModerationDetail();
   if (page === 'blacklist.html') bindBlacklist();
-  if (page === 'analytics.html') void loadAnalyticsDashboard();
+  if (page === 'analytics.html') startAnalytics();
 }
 
 function metricValue(rows, digits = 1) {
   const total = (rows || []).reduce((sum, row) => sum + Number(row.value?.[1] || 0), 0);
   return Number.isFinite(total) ? total.toFixed(digits) : '—';
-}
-
-function renderNavigationChart(data) {
-  const chart = $('[data-analytics-chart]');
-  const series = data?.request_rate_history?.result || [];
-  const samples = series.flatMap((item) => item.values || []).map(([, value]) => Number(value)).filter(Number.isFinite);
-  if (!chart) return;
-  if (!samples.length) {
-    chart.replaceChildren(emptyState('Данные появятся после накопления метрик.'));
-    return;
-  }
-  const width = 760;
-  const height = 210;
-  const max = Math.max(...samples, 0.01);
-  const points = samples.map((value, index) => {
-    const x = (index / Math.max(1, samples.length - 1)) * width;
-    const y = height - 12 - (value / max) * (height - 28);
-    return `${x.toFixed(1)},${y.toFixed(1)}`;
-  }).join(' ');
-  const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
-  svg.setAttribute('viewBox', `0 0 ${width} ${height}`);
-  svg.setAttribute('preserveAspectRatio', 'none');
-  for (let index = 0; index < 4; index += 1) {
-    const line = document.createElementNS('http://www.w3.org/2000/svg', 'line');
-    const y = (index / 3) * height;
-    line.setAttribute('x1', '0'); line.setAttribute('x2', String(width));
-    line.setAttribute('y1', String(y)); line.setAttribute('y2', String(y));
-    line.setAttribute('class', 'analytics__chart-grid');
-    svg.append(line);
-  }
-  const path = document.createElementNS('http://www.w3.org/2000/svg', 'polyline');
-  path.setAttribute('points', points);
-  path.setAttribute('class', 'analytics__chart-line');
-  svg.append(path);
-  chart.replaceChildren(svg);
-}
-
-function renderAnalyticsAlerts(items) {
-  const list = $('[data-analytics-alerts]');
-  const counter = $('[data-analytics-alert-count]');
-  if (!list) return;
-  const active = (items || []).filter((item) => item.state === 'active');
-  if (counter) counter.textContent = String(active.length);
-  if (!active.length) {
-    list.replaceChildren(emptyState('Активных предупреждений нет.'));
-    return;
-  }
-  list.replaceChildren(...active.map((item) => {
-    const card = document.createElement('article');
-    card.className = `analytics__alert${item.severity === 'critical' ? ' analytics__alert--critical' : ''}`;
-    const dot = document.createElement('span'); dot.className = 'analytics__alert-dot'; dot.setAttribute('aria-hidden', 'true');
-    const text = document.createElement('div');
-    const title = document.createElement('p'); title.className = 'analytics__alert-title'; title.textContent = item.name;
-    const summary = document.createElement('p'); summary.className = 'analytics__alert-summary'; summary.textContent = item.summary || 'Требуется проверка состояния сервиса.';
-    text.append(title, summary);
-    const time = document.createElement('time'); time.className = 'analytics__alert-time';
-    const parsedTime = Date.parse(item.started_at || '');
-    time.textContent = Number.isFinite(parsedTime) ? new Date(parsedTime).toLocaleString('ru-RU') : '';
-    card.append(dot, text, time);
-    return card;
-  }));
-}
-
-async function loadAnalyticsDashboard() {
-  const root = $('[data-analytics-dashboard]');
-  if (!root) return;
-  const metrics = $('[data-analytics-metrics]', root);
-  const updated = $('[data-analytics-updated]', root);
-  const refresh = $('[data-analytics-refresh]', root);
-  if (refresh && refresh.dataset.bound !== 'true') {
-    refresh.dataset.bound = 'true';
-    refresh.addEventListener('click', () => { void loadAnalyticsDashboard(); });
-  }
-  root.setAttribute('aria-busy', 'true');
-  try {
-    const [dashboard, alertResult] = await Promise.all([getAnalyticsDashboard(), getAnalyticsAlerts()]);
-    const values = [
-      ['Запросы к API', metricValue(dashboard.request_rate), 'запр./сек'],
-      ['Ошибки сервера', metricValue(dashboard.error_rate, 3), '5xx/сек'],
-      ['Задержка p95', metricValue(dashboard.latency_p95, 2), 'сек'],
-      ['Загрузка страниц p95', metricValue(dashboard.client_navigation_p95, 2), 'сек'],
-    ];
-    metrics?.replaceChildren(...values.map(([label, value, unit]) => {
-      const card = document.createElement('article'); card.className = 'analytics__metric';
-      const name = document.createElement('p'); name.className = 'analytics__metric-label'; name.textContent = label;
-      const number = document.createElement('strong'); number.className = 'analytics__metric-value'; number.textContent = value;
-      const suffix = document.createElement('span'); suffix.className = 'analytics__metric-unit'; suffix.textContent = unit;
-      number.append(suffix); card.append(name, number); return card;
-    }) || []);
-    renderNavigationChart(dashboard);
-    renderAnalyticsAlerts(alertResult.items);
-    if (updated) updated.textContent = `Обновлено: ${new Date().toLocaleTimeString('ru-RU')}`;
-  } catch (error) {
-    metrics?.replaceChildren(emptyState(`Не удалось загрузить аналитику: ${error.message}`));
-    renderAnalyticsAlerts([]);
-    if (updated) updated.textContent = 'Источник метрик пока недоступен.';
-  } finally {
-    root.setAttribute('aria-busy', 'false');
-  }
 }
 
 start();

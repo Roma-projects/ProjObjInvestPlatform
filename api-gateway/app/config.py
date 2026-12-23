@@ -28,7 +28,7 @@ class Settings(BaseSettings):
     messaging_url: str = "http://messaging-service:8000"
     moderation_url: str = "http://moderation-service:8000"
     analytics_url: str = "http://analytics-service:8000"
-    rate_limit_per_minute: int = 120
+    rate_limit_per_minute: int = 300
     auth_rate_limit_per_minute: int = 15
     upload_rate_limit_per_minute: int = 10
 

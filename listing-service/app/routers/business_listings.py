@@ -1,7 +1,7 @@
 """Внешний контракт объявлений о продаже готового бизнеса."""
 
 import base64
-from datetime import datetime
+from datetime import datetime, timedelta, timezone
 from uuid import UUID
 
 import hmac
@@ -10,11 +10,11 @@ from pathlib import Path
 
 from fastapi import APIRouter, Depends, File, HTTPException, Query, Request, UploadFile, status
 from fastapi.responses import FileResponse
-from sqlalchemy import and_, or_, select
+from sqlalchemy import and_, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.database import get_db
-from app.dependencies import get_current_user_uuid, require_gateway
+from app.dependencies import get_current_user_uuid, require_analytics_service, require_gateway
 from app.models.business_listing import BusinessListing
 from app.schemas.business_listing import (
     BusinessListingDetail,
@@ -157,6 +157,57 @@ async def require_moderation_service(request: Request) -> None:
     supplied = request.headers.get("X-Moderation-Token", "")
     if not hmac.compare_digest(supplied, settings.moderation_service_shared_secret):
         raise HTTPException(status_code=403, detail="Moderation service required")
+
+
+@internal_router.get("/analytics/summary", dependencies=[Depends(require_analytics_service)])
+async def listings_analytics_summary(
+    days: int = Query(default=30, ge=7, le=90),
+    session: AsyncSession = Depends(get_db),
+) -> dict:
+    """Counters for the analytics dashboard. Owner IDs are only counted, never returned."""
+    now = datetime.now(timezone.utc)
+    window_start = now - timedelta(days=days)
+
+    by_status = (await session.execute(
+        select(BusinessListing.status, func.count(BusinessListing.id)).group_by(BusinessListing.status)
+    )).all()
+    authors = (await session.execute(
+        select(
+            func.count(func.distinct(BusinessListing.user_id)).filter(BusinessListing.status == "published"),
+            func.count(func.distinct(BusinessListing.user_id)),
+        )
+    )).one()
+    # Group by the raw column and label NULLs in Python: a bound "unknown" literal in SELECT and
+    # GROUP BY become two different parameters in PostgreSQL and fail the GROUP BY check.
+    type_rows = (await session.execute(
+        select(BusinessListing.business_type, func.count(BusinessListing.id))
+        .where(BusinessListing.status == "published")
+        .group_by(BusinessListing.business_type)
+    )).all()
+    by_type: dict[str, int] = {}
+    for name, count in type_rows:
+        key = name or "unknown"
+        by_type[key] = by_type.get(key, 0) + int(count)
+    day_bucket = func.date_trunc("day", BusinessListing.created_at)
+    created_by_day = (await session.execute(
+        select(day_bucket.label("day"), func.count(BusinessListing.id).label("created"))
+        .where(BusinessListing.created_at >= window_start)
+        .group_by(day_bucket)
+        .order_by(day_bucket)
+    )).all()
+
+    return {
+        "generated_at": now.isoformat(),
+        "days": days,
+        "by_status": {status_name: int(count) for status_name, count in by_status},
+        "authors_publishing": int(authors[0] or 0),
+        "authors_total": int(authors[1] or 0),
+        "by_business_type": by_type,
+        "created_by_day": [
+            {"at": row.day.astimezone(timezone.utc).isoformat(), "created": int(row.created)}
+            for row in created_by_day
+        ],
+    }
 
 
 @internal_router.get("/{listing_id}/documents/{field}", dependencies=[Depends(require_moderation_service)])

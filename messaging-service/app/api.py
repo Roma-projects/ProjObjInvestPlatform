@@ -115,9 +115,12 @@ async def _lookup_profile(request: Request, user_id: UUID) -> dict:
     if response.status_code != 200:
         raise HTTPException(status_code=503, detail="Identity lookup is unavailable")
     profile = response.json()
+    role = profile.get("role")
     return {
         "first_name": profile.get("first_name"),
         "last_name": profile.get("last_name"),
+        # Роль берётся только из доверенного internal-ответа auth-service; клиент её не задаёт.
+        "role": role if role in {"user", "moderator"} else "user",
     }
 
 

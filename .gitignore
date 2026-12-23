@@ -82,3 +82,5 @@ Thumbs.db
 # Accidental terminal diff dump (keep local copies out of Git).
 /ersРоманPycharmProjectsProjectMieroV
 /CHANGELOG.md
+/ACT_LOG.md
+/TASKS_LOG.md

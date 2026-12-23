@@ -1,0 +1,96 @@
+/* ==========================================================================
+   moderator-sidebar.css — единый сайдбар страниц модератора.
+   Цвета совпадают с эталоном «Черный список» (blacklist.css), все значения берутся
+   из variables.css. Подключается ПОСЛЕДНИМ среди CSS страницы, поэтому перекрывает
+   catalog.css, analytics.css и moderator-profile.css.
+   ========================================================================== */
+
+:root {
+  --catalog-sidebar: 242px;
+}
+
+.layout .sidebar {
+  background: var(--color-sidebar);
+  color: var(--color-background);
+}
+
+.layout .sidebar__logo,
+.layout .sidebar__logo-text,
+.layout .nav__link {
+  color: var(--color-background);
+}
+
+.layout .nav__link:hover {
+  background: var(--color-dark);
+  color: var(--color-background);
+}
+
+.layout .nav__link--active,
+.layout .nav__link--active:hover {
+  background: var(--color-muted);
+  color: var(--color-dark);
+}
+
+/* Единый формат сайдбара модератора (эталон — страница профиля модератора, analytics, blacklist):
+   одинаковые отступы, позиция логотипа и пунктов на всех страницах. Перекрывает messages-layout.css
+   и catalog.css, у которых были свои отступы (26px 16px, сдвиг пунктов на 8px). */
+html[data-app-role="moderator"] .layout .sidebar {
+  padding: 22px 8px 26px;
+}
+html[data-app-role="moderator"] .layout .sidebar__logo {
+  margin: 0 0 34px;
+  /* 8px padding сайдбара + 20.5px = 28.5px: совпадает с видимым краем иконок (8 + 18 + 2.5). */
+  padding: 0 0 0 20.5px;
+}
+html[data-app-role="moderator"] .layout .nav__link {
+  height: 44px;
+  padding: 7px 18px;
+}
+
+/* Иконки наследуют цвет пункта (как в blacklist.css). Заливка SVG не переопределяется. */
+.layout .nav__link .icon {
+  color: inherit;
+}
+
+/* Страница «Сообщения модератора» использует .messages-page (messages-layout.css), который задаёт
+   бордовый сайдбар и 222px. Для модератора возвращаем эталон: тёмный сайдбар 242px, как в blacklist. */
+.messages-page .layout {
+  grid-template-columns: var(--catalog-sidebar) minmax(0, 1fr);
+}
+.messages-page .sidebar {
+  background: var(--color-sidebar);
+  color: var(--color-background);
+  padding: 26px 16px;
+}
+.messages-page .sidebar__logo {
+  color: var(--color-background);
+  margin: 0 0 36px 20.5px;
+}
+.messages-page .nav__link {
+  color: var(--color-background);
+}
+.messages-page .nav__link:hover {
+  background: var(--color-dark);
+  color: var(--color-background);
+}
+.messages-page .nav__link--active,
+.messages-page .nav__link--active:hover {
+  background: var(--color-muted);
+  color: var(--color-dark);
+}
+
+/* Единый цвет иконок на всех страницах модератора. Хардкод fill/stroke в разметке (#20232A)
+   не должен менять цвет значка: он задаётся состоянием пункта, а не атрибутом SVG.
+   Неактивный пункт — светлый значок на тёмном фоне; активный — тёмный значок на светлом фоне. */
+.layout .sidebar .nav__link .icon svg [fill]:not([fill="none"]) {
+  fill: currentColor;
+}
+.layout .sidebar .nav__link .icon svg [stroke]:not([stroke="none"]) {
+  stroke: currentColor;
+}
+.layout .sidebar .nav__link--active .icon svg [fill]:not([fill="none"]) {
+  fill: var(--color-dark);
+}
+.layout .sidebar .nav__link--active .icon svg [stroke]:not([stroke="none"]) {
+  stroke: var(--color-dark);
+}

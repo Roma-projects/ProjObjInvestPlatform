@@ -20,6 +20,22 @@ import {
 const $ = (selector, root = document) => root.querySelector(selector);
 const $$ = (selector, root = document) => [...root.querySelectorAll(selector)];
 
+/**
+ * Пишет имя собеседника и, для модератора, яркий бейдж «МОДЕРАТОР».
+ * Строится через DOM (textContent), без innerHTML: имя пользователя не интерпретируется как разметка.
+ */
+function setTitleWithRole(element, title, isModerator) {
+  element.replaceChildren();
+  element.append(document.createTextNode(title));
+  if (isModerator) {
+    const badge = document.createElement('span');
+    badge.className = 'chat-role-badge';
+    badge.textContent = 'МОДЕРАТОР';
+    badge.setAttribute('title', 'Сообщения ведёт модератор платформы');
+    element.append(' ', badge);
+  }
+}
+
 let conversations = [];
 let selectedConversation = null;
 let selectedTopic = null;
@@ -129,7 +145,7 @@ function renderConversations() {
     titleRow.className = 'conversation-row';
     const name = document.createElement('span');
     name.className = 'conversation-title';
-    name.textContent = conversation.title || 'Пользователь';
+    setTitleWithRole(name, conversation.title || 'Пользователь', conversation.is_moderator);
     titleRow.append(name);
     if (conversation.last_message_at) {
       const time = document.createElement('time');
@@ -317,6 +333,36 @@ function matchUnattributedPendingMessage(feed, message) {
   return matches.length === 1 ? matches[0] : null;
 }
 
+function visibleMessageText(content) {
+  const text = messageText(content);
+  const fileNames = (content?.ent || [])
+    .filter((entity) => entity?.tp === 'EX')
+    .map((entity) => entity.data?.name)
+    .filter(Boolean);
+  // Имя файла уже выведено ссылкой вложения, поэтому не повторяем его подписью.
+  return fileNames.includes(text.trim()) ? '' : text;
+}
+
+function attachmentDownloadLink(entity, ref, label) {
+  const link = document.createElement('a');
+  link.className = 'message-bubble__file';
+  link.href = '#';
+  link.download = entity.data?.name || 'attachment';
+  link.textContent = label;
+  link.addEventListener('click', async (event) => {
+    if (link.dataset.ready === 'true') return;
+    event.preventDefault();
+    try {
+      link.href = await downloadAttachment(ref);
+      link.dataset.ready = 'true';
+      link.click();
+    } catch (error) {
+      show(error.message, 'error');
+    }
+  });
+  return link;
+}
+
 function renderMessage(message) {
   if (!message || !selectedTopic) return;
   const feed = $('#message-feed');
@@ -351,7 +397,7 @@ function renderMessage(message) {
     if (pendingMatch) {
       const preview = $('.message-bubble__attachment--local', pendingMatch);
       const paragraph = $('p', pendingMatch);
-      if (paragraph) paragraph.textContent = messageText(message.content);
+      if (paragraph) paragraph.textContent = visibleMessageText(message.content);
       if (preview) {
         preview.alt = message.content?.ent?.find((entity) => entity?.tp === 'EX')?.data?.name
           || 'Вложенное изображение';
@@ -381,23 +427,10 @@ function renderMessage(message) {
           });
           continue;
         }
-        {
-          const link = document.createElement('a');
-          link.className = 'message-bubble__file';
-          link.textContent = entity.data.name || 'Открыть файл';
-          link.href = '#';
-          link.addEventListener('click', async (event) => {
-            event.preventDefault();
-            try {
-              const url = await downloadAttachment(ref);
-              const opened = window.open(url, '_blank', 'noopener,noreferrer');
-              if (!opened) location.href = url;
-            } catch (error) {
-              show(error.message, 'error');
-            }
-          });
-          pendingMatch.insertBefore(link, $('.message-meta', pendingMatch));
-        }
+        pendingMatch.insertBefore(
+          attachmentDownloadLink(entity, ref, entity.data.name || 'Открыть файл'),
+          $('.message-meta', pendingMatch),
+        );
       }
       if (preview && !previewUsed) {
         URL.revokeObjectURL(pendingMatch._localPreviewUrl || preview.src);
@@ -444,8 +477,8 @@ function renderMessage(message) {
   element.dataset.seq = sequence;
   if (message._failed) element.classList.add('message-bubble--failed');
   const paragraph = document.createElement('p');
-  paragraph.textContent = messageText(message.content);
-  element.append(paragraph);
+  paragraph.textContent = visibleMessageText(message.content);
+  if (paragraph.textContent) element.append(paragraph);
   if (isPending && message._attachmentPreviewUrl) {
     const image = document.createElement('img');
     image.className = 'message-bubble__attachment message-bubble__attachment--local';
@@ -473,22 +506,9 @@ function renderMessage(message) {
         image.alt = 'Не удалось загрузить вложенное изображение';
       });
       element.append(image);
+      element.append(attachmentDownloadLink(entity, ref, 'Скачать фото'));
     } else {
-      const link = document.createElement('a');
-      link.className = 'message-bubble__file';
-      link.textContent = entity.data.name || 'Открыть файл';
-      link.href = '#';
-      link.addEventListener('click', async (event) => {
-        event.preventDefault();
-        try {
-          const url = await downloadAttachment(ref);
-          const opened = window.open(url, '_blank', 'noopener,noreferrer');
-          if (!opened) location.href = url;
-        } catch (error) {
-          show(error.message, 'error');
-        }
-      });
-      element.append(link);
+      element.append(attachmentDownloadLink(entity, ref, entity.data.name || 'Открыть файл'));
     }
   }
   const meta = document.createElement('span');
@@ -612,7 +632,7 @@ async function openConversation(conversation) {
   });
   deactivateConversation(selectedTopic);
   selectedTopic = null;
-  if (name) name.textContent = conversation.title || 'Пользователь';
+  if (name) setTitleWithRole(name, conversation.title || 'Пользователь', conversation.is_moderator);
   if (avatar) avatar.textContent = (conversation.title || 'П').slice(0, 1).toLocaleUpperCase('ru-RU');
   const href = profileUrl(conversation);
   if (profileLink) {
@@ -712,7 +732,7 @@ async function openConversation(conversation) {
     conversationReady = true;
     hasEarlierMessages = result.messages.length >= 30 && result.messages[0]?.seq > 1;
     const conversationTitle = result.title || conversation.title || result.peer?.public?.fn || 'Пользователь';
-    if (name) name.textContent = conversationTitle;
+    if (name) setTitleWithRole(name, conversationTitle, conversation.is_moderator);
     if (avatar) avatar.textContent = conversationTitle.slice(0, 1).toLocaleUpperCase('ru-RU');
     const peerPhoto = result.peer?.public?.photo;
     if (avatar && typeof peerPhoto === 'string' && /^\/public\/avatars\/[a-f0-9]{32}\.png$/.test(peerPhoto)) {
@@ -770,7 +790,7 @@ async function refreshConversations({ openSelected = true } = {}) {
       return;
     }
     const peer = await getTinodePeerForUser(requestedUid);
-    const selected = { id: requestedUid, participant_id: requestedUid, tinode_uid: peer.uid, title: peer.title };
+    const selected = { id: requestedUid, participant_id: requestedUid, tinode_uid: peer.uid, title: peer.title, is_moderator: peer.is_moderator };
     selectedConversation = selected;
     await openConversation(selected);
   } else if (requestedUid.startsWith('usr') && selectedConversation?.id !== requestedUid && openSelected) {

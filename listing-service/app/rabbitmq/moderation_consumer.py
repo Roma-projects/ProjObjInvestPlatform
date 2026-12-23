@@ -11,7 +11,7 @@ from app.database import AsyncSessionLocal
 from app.models.business_listing import BlockedUser, BusinessListing
 from app.models.listing import PropertyListing
 from app.models.outbox import OutboxEvent
-from app.services.business_listing_service import _public_data
+from app.services.business_listing_service import _public_data, wake_outbox_dispatcher
 
 logger = logging.getLogger(__name__)
 settings = get_settings()
@@ -37,6 +37,8 @@ class ModerationEventsConsumer:
         async def handle(message: aio_pika.IncomingMessage) -> None:
             async with message.process(requeue=False):
                 await self._apply(json.loads(message.body.decode("utf-8")))
+                # The commit may have queued completion/removal events: publish them now, not on the next poll.
+                wake_outbox_dispatcher()
 
         await queue.consume(handle)
         logger.info("Listing moderation event consumer started")

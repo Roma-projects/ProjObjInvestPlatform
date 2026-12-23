@@ -67,9 +67,11 @@ button {
   display: flex;
   align-items: center;
   gap: 8px;
-  margin: 0 0 36px 36px;
+  /* 18.5px + padding сайдбара 16px = 34.5px: видимый левый край логотипа совпадает
+     с видимым левым краем иконок пунктов меню (иконка 30px, поле SVG 2.5px). */
+  margin: 0 0 36px 18.5px;
   font-family: var(--font-display);
-  font-size: 16px;
+  font-size: 20px;
   font-weight: 700;
   white-space: nowrap;
 }

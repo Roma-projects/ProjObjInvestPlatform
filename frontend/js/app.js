@@ -64,6 +64,7 @@ let catalogMarkerLayer = null;
 let selectedMapMarker = null;
 let selectedMapListingId = null;
 let notificationItems = [];
+let notificationPreferences = null;
 let notificationCenter = null;
 let notificationList = null;
 let notificationStatus = 'loading';
@@ -141,52 +142,119 @@ function confirmDialog({ title, message, confirmLabel = 'Подтвердить'
   });
 }
 
-const notificationTitles = {
-  'message.new': 'Новое сообщение',
-  'auth.security_event': 'Событие безопасности аккаунта',
-  'listing.creation.started': 'Объявление отправлено на проверку',
-  'listing.creation.completed': 'Объявление опубликовано',
-  'listing.moderation.requested': 'Объявление ожидает проверки',
-  'listing.rejected': 'Объявление отклонено',
-  'listing.removed': 'Объявление снято с публикации',
-  'moderation.listing.removed': 'Объявление снято с публикации',
-  'listing.created': 'Объявление создано',
-  'listing.updated': 'Объявление обновлено',
-  'listing.deleted': 'Объявление удалено',
+const notificationContent = {
+  'message.new': {
+    title: 'Новое сообщение',
+    body: 'Вам пришло новое сообщение. Откройте переписку, чтобы прочитать и ответить.',
+  },
+  'auth.security_event': {
+    title: 'Событие безопасности аккаунта',
+    body: 'В вашем аккаунте зафиксировано действие, связанное с безопасностью. Если это были не вы, смените пароль.',
+  },
+  'listing.creation.started': {
+    title: 'Объявление отправлено на проверку',
+    body: 'Ваше объявление принято и отправлено на проверку. Мы сообщим о результате.',
+  },
+  'listing.creation.completed': {
+    title: 'Объявление опубликовано',
+    body: 'Поздравляем! Ваше объявление прошло проверку и опубликовано в каталоге.',
+  },
+  'listing.moderation.requested': {
+    title: 'Объявление ожидает проверки',
+    body: 'Ваше объявление передано на проверку модератору. Это может занять некоторое время.',
+  },
+  'listing.rejected': {
+    title: 'Объявление отклонено',
+    body: (item) => item.payload?.reason || 'Ваше объявление не прошло проверку. Проверьте данные и отправьте объявление повторно.',
+  },
+  'listing.removed': {
+    title: 'Объявление снято с публикации',
+    body: (item) => item.payload?.reason || 'Ваше объявление снято с публикации и больше не отображается в каталоге.',
+  },
+  'moderation.listing.removed': {
+    title: 'Объявление снято с публикации',
+    body: (item) => item.payload?.reason || 'Ваше объявление снято с публикации модератором.',
+  },
+  'listing.created': {
+    title: 'Объявление создано',
+    body: 'Черновик объявления создан. Заполните данные и отправьте его на проверку.',
+  },
+  'listing.updated': {
+    title: 'Объявление обновлено',
+    body: 'Данные вашего объявления обновлены.',
+  },
+  'listing.deleted': {
+    title: 'Объявление удалено',
+    body: 'Объявление удалено.',
+  },
+  'platform.error': {
+    title: 'Неисправность платформы',
+    body: (item) => item.payload?.reason || 'На платформе обнаружена неисправность.',
+  },
 };
 
+function notificationTypeOf(item) {
+  return typeof item.type === 'string' ? item.type : '';
+}
+
+function notificationContentOf(item) {
+  const type = notificationTypeOf(item);
+  if (Object.hasOwn(notificationContent, type)) return notificationContent[type];
+  if (type.startsWith('listing.') || type.startsWith('moderation.listing.')) {
+    return { title: 'Обновление по объявлению', body: 'Статус вашего объявления изменился.' };
+  }
+  return { title: 'Уведомление', body: 'У вас новое уведомление.' };
+}
+
 function notificationTitle(item) {
-  const type = typeof item.type === 'string' ? item.type : '';
-  if (Object.hasOwn(notificationTitles, type)) return notificationTitles[type];
-  return type.startsWith('listing.') ? 'Обновление по объявлению' : 'Уведомление';
+  return notificationContentOf(item).title;
+}
+
+function notificationBody(item) {
+  const content = notificationContentOf(item);
+  return typeof content.body === 'function' ? content.body(item) : content.body;
 }
 
 function notificationDescription(item) {
-  const reason = item.payload?.reason;
-  if (typeof reason === 'string' && reason.trim()) return reason.trim().slice(0, 500);
-  const statusLabels = {
-    published: 'Объявление опубликовано.',
-    rejected: 'Объявление отклонено.',
-    removed: 'Объявление снято с публикации.',
-    on_moderation: 'Объявление передано на модерацию.',
-  };
-  const status = item.payload?.status;
-  return typeof status === 'string' && Object.hasOwn(statusLabels, status) ? statusLabels[status] : '';
+  return notificationBody(item).slice(0, 140);
 }
+
+function notificationCategory(type) {
+  if (type === 'message.new') return 'messages';
+  if (type === 'auth.security_event') return 'security';
+  if (type.startsWith('listing.') || type.startsWith('moderation.listing.')) return 'listing';
+  return '';
+}
+
+function notificationEnabled(item) {
+  const category = notificationCategory(notificationTypeOf(item));
+  if (!category || !notificationPreferences) return true;
+  return notificationPreferences[category] !== false;
+}
+
+// Только по этим событиям объявление гарантированно опубликовано и доступно в каталоге.
+// Для остальных (черновик, на проверке, отклонено, снято, заблокировано) ведём в «Мои объявления»,
+// чтобы пользователь не попадал на несуществующую или уже удалённую карточку.
+const PUBLISHED_LISTING_EVENTS = new Set(['listing.creation.completed']);
 
 function notificationDestination(item) {
   if (item.type === 'message.new') {
     const peerId = item.payload?.sender_id;
+    const messagesPage = loadedUser?.role === 'moderator' ? 'moderator-messages.html' : 'messages.html';
     return /^[0-9a-f-]{36}$/i.test(String(peerId || ''))
-      ? `messages.html#${encodeURIComponent(peerId)}`
-      : 'messages.html';
+      ? `${messagesPage}#${encodeURIComponent(peerId)}`
+      : messagesPage;
   }
-  if (item.payload?.listing_id) return listingUrl(item.payload.listing_id);
+  if (item.payload?.listing_id) {
+    return PUBLISHED_LISTING_EVENTS.has(item.type)
+      ? listingUrl(item.payload.listing_id)
+      : 'my-listings.html';
+  }
   return '';
 }
 
 function updateNotificationBadges() {
-  const unread = notificationItems.filter((item) => !item.is_read).length;
+  const unread = notificationItems.filter((item) => !item.is_read && notificationEnabled(item)).length;
   $$('.page-head__bell, .hero__bell, .detail__bell').forEach((button) => {
     let badge = $('.notification-bell__badge', button);
     if (!badge) {
@@ -232,14 +300,15 @@ function renderNotificationPanel() {
     notificationList.append(error);
     return;
   }
-  if (!notificationItems.length) {
+  const visibleItems = notificationItems.filter(notificationEnabled);
+  if (!visibleItems.length) {
     const empty = document.createElement('p');
     empty.className = 'notification-center__message';
     empty.textContent = 'Уведомлений пока нет.';
     notificationList.append(empty);
     return;
   }
-  notificationItems.forEach((item) => {
+  visibleItems.forEach((item) => {
     const row = document.createElement('button');
     row.type = 'button';
     row.className = `notification-center__item${item.is_read ? '' : ' is-unread'}`;
@@ -264,13 +333,46 @@ function renderNotificationPanel() {
       row.append(time);
     }
     row.addEventListener('click', async () => {
-      const destination = notificationDestination(item);
       await markNotificationItemsRead([item]);
       closeNotificationPanel();
-      if (destination) location.href = destination;
+      showNotificationDetail(item);
     });
     notificationList.append(row);
   });
+}
+
+function escapeHtml(value) {
+  return String(value).replace(/[&<>"']/g, (char) => ({
+    '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;',
+  }[char]));
+}
+
+function showNotificationDetail(item) {
+  const destination = notificationDestination(item);
+  const date = item.created_at ? new Date(item.created_at) : null;
+  const timeText = date && !Number.isNaN(date.getTime())
+    ? date.toLocaleString('ru-RU', { dateStyle: 'long', timeStyle: 'short' })
+    : '';
+
+  const dialog = document.createElement('dialog');
+  dialog.className = 'miero-dialog miero-notification';
+  dialog.innerHTML = `
+    <div class="miero-notification__head">
+      <h2 class="miero-notification__title">${escapeHtml(notificationTitle(item))}</h2>
+      ${timeText ? `<time class="miero-notification__time">${escapeHtml(timeText)}</time>` : ''}
+    </div>
+    <p class="miero-notification__text">${escapeHtml(notificationBody(item))}</p>
+    <div class="miero-dialog__actions">
+      <button type="button" class="miero-notification__close" data-close>Закрыть</button>
+      ${destination ? `<button type="button" class="miero-notification__go" data-go>Перейти</button>` : ''}
+    </div>`;
+  document.body.append(dialog);
+  $('[data-close]', dialog).addEventListener('click', () => dialog.close());
+  const go = $('[data-go]', dialog);
+  if (go) go.addEventListener('click', () => { dialog.close(); location.href = destination; });
+  dialog.addEventListener('cancel', () => dialog.close());
+  dialog.addEventListener('close', () => dialog.remove());
+  dialog.showModal();
 }
 
 function ensureNotificationPanel() {
@@ -354,6 +456,7 @@ async function markNotificationItemsRead(items) {
 
 function receiveNotification(item) {
   if (!item || typeof item !== 'object') return;
+  if (!notificationEnabled(item)) return;
   const existing = notificationItems.find((row) => row.event_id && row.event_id === item.event_id);
   const merged = existing ? { ...item, is_read: existing.is_read || item.is_read } : item;
   notificationItems = [merged, ...notificationItems.filter((row) => row.event_id !== item.event_id)].slice(0, 100);
@@ -437,6 +540,7 @@ async function initializeNotificationCenter(user) {
   }
 
   notificationAuthenticated = Boolean(user);
+  notificationPreferences = user?.notification_preferences || null;
   if (!notificationAuthenticated) {
     notificationStatus = 'ready';
     updateNotificationBadges();
@@ -2785,6 +2889,13 @@ async function loadListingDetail() {
   $$('.stats__item').forEach((row) => { row.hidden = true; });
   const id = listingIdFromHash();
   if (!id) {
+    // Ссылка без корректного ID объявления: владельцу открываем «Мои объявления»,
+    // а не оставляем на сломанной карточке; гостю показываем заглушку с каталогом.
+    if (getAccessToken() && loadedUser?.role === 'user') {
+      notify('Объявление не найдено или уже снято с публикации.', 'error');
+      location.replace('my-listings.html');
+      return;
+    }
     const message = 'В ссылке не указан корректный ID объявления.';
     ['tab-main', 'tab-location', 'tab-equipment', 'tab-finance', 'tab-staff'].forEach((tab) => {
       renderDetailTab(tab, [emptyState(message, 'Открыть каталог', 'catalog.html')]);
@@ -2910,6 +3021,14 @@ async function loadListingDetail() {
       }).catch(() => {});
     }
   } catch (error) {
+    // Владелец, попавший на несуществующее или уже снятое/удалённое объявление, переходит
+    // в «Мои объявления», а не остаётся на сломанной карточке. Гостям и модераторам показываем
+    // понятную заглушку со ссылкой на каталог.
+    if (getAccessToken() && loadedUser?.role === 'user') {
+      notify('Объявление не найдено или уже снято с публикации.', 'error');
+      location.replace('my-listings.html');
+      return;
+    }
     const message = error.status === 404
       ? 'Объявление не найдено или уже снято с публикации.'
       : `Не удалось загрузить объявление: ${error.message}`;
@@ -3877,6 +3996,9 @@ async function loadProfile() {
       preferences[input.name] = input.checked;
       try {
         loadedUser = await updateProfile({ notification_preferences: preferences });
+        notificationPreferences = loadedUser.notification_preferences || preferences;
+        updateNotificationBadges();
+        renderNotificationPanel();
       } catch (error) {
         input.checked = !input.checked;
         notify(error.message, 'error');

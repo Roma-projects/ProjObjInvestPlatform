@@ -114,6 +114,7 @@ services:
       GATEWAY_SHARED_SECRET: ${AUTH_GATEWAY_SECRET:?Set AUTH_GATEWAY_SECRET in the root .env file}
       MODERATION_SERVICE_SHARED_SECRET: ${AUTH_MODERATION_SECRET:?Set AUTH_MODERATION_SECRET in the root .env file}
       ANALYTICS_AUTH_SECRET: ${ANALYTICS_AUTH_SECRET:?Set ANALYTICS_AUTH_SECRET in the root .env file}
+      NOTIFICATION_SERVICE_SHARED_SECRET: ${AUTH_NOTIFICATION_SECRET:?Set AUTH_NOTIFICATION_SECRET in the root .env file}
     depends_on:
       postgres:
         condition: service_healthy
@@ -443,6 +444,14 @@ services:
       RABBITMQ_URL: ${RABBITMQ_URL_DOCKER:?Set RABBITMQ_URL_DOCKER in the root .env file}
       MONGODB_URL: mongodb://notification_app:${NOTIFICATION_MONGO_PASSWORD:?Set NOTIFICATION_MONGO_PASSWORD in the root .env file}@mongo:27017/notification_db?authSource=notification_db
       GATEWAY_SHARED_SECRET: ${NOTIFICATION_GATEWAY_SECRET:?Set NOTIFICATION_GATEWAY_SECRET in the root .env file}
+      NOTIFICATION_SERVICE_SHARED_SECRET: ${AUTH_NOTIFICATION_SECRET:?Set AUTH_NOTIFICATION_SECRET in the root .env file}
+      AUTH_SERVICE_URL: http://auth-service:8000
+      SMTP_HOST: ${SMTP_HOST:-}
+      SMTP_PORT: ${SMTP_PORT:-587}
+      SMTP_USER: ${SMTP_USER:-}
+      SMTP_PASSWORD: ${SMTP_PASSWORD:-}
+      SMTP_FROM_ADDRESS: ${SMTP_FROM_ADDRESS:-}
+      SMTP_START_TLS: ${SMTP_START_TLS:-true}
     depends_on:
       rabbitmq:
         condition: service_healthy

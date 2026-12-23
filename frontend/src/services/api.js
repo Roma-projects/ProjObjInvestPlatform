@@ -48,19 +48,80 @@ async function refreshAccessToken() {
   return refreshPromise;
 }
 
+/** Понятные пользователю русские тексты для типовых ошибок бэкенда. */
+const ERROR_MESSAGES = {
+  // auth / identity
+  'Invalid login or password': 'Неверный логин или пароль.',
+  'Invalid email or password': 'Неверный логин или пароль.',
+  'Account is blocked': 'Аккаунт заблокирован. Обратитесь в поддержку.',
+  'Reset token is invalid or expired': 'Ссылка для сброса пароля недействительна или устарела.',
+  'Current password is incorrect': 'Текущий пароль указан неверно.',
+  'Email is already registered': 'Эта почта уже зарегистрирована.',
+  // listing
+  'Listing not found': 'Объявление не найдено.',
+  'Only active or under-review listings can start a new edit': 'Изменить можно только опубликованное или уже проверяемое объявление.',
+  'Only draft or published listings can be edited': 'Редактировать можно только черновик или опубликованное объявление.',
+  'Files can only be uploaded to a draft': 'Файлы можно загружать только в черновик.',
+  'Unknown file field': 'Неизвестное поле файла.',
+  'Unsupported file type': 'Неподдерживаемый тип файла.',
+  'Maximum 10 additional photos are allowed': 'Можно добавить не более 10 дополнительных фотографий.',
+  'Maximum file size is 100 MB': 'Файл слишком большой — максимум 100 МБ.',
+  'File is not a valid supported image': 'Файл не является допустимым изображением.',
+  'Image content type does not match its contents': 'Тип изображения не соответствует содержимому файла.',
+  'Image dimensions exceed the supported limit': 'Изображение слишком большое.',
+  'Sanitized image exceeds the supported file size': 'Изображение слишком большое.',
+  'Photos can only be replaced on a draft': 'Фотографии можно заменять только в черновике.',
+  'Photo not found': 'Фотография не найдена.',
+  'Only draft or published listings can be deleted': 'Удалить можно только черновик или опубликованное объявление.',
+  'Listing was already submitted': 'Объявление уже отправлено на проверку.',
+  'Only archived listings can be restored': 'Восстановить можно только архивное объявление.',
+  // moderation / gateway
+  'Moderator role required': 'Это действие доступно только модераторам.',
+  'Listing management is not available to moderators': 'Модераторам недоступно управление объявлениями.',
+  // notifications
+  'Authenticated gateway request required': 'Требуется авторизация.',
+  'Origin not allowed': 'Источник запроса не разрешён.',
+};
+
+const STATUS_MESSAGES = {
+  400: 'Проверьте введённые данные.',
+  401: 'Требуется вход. Войдите в аккаунт.',
+  403: 'У вас нет доступа к этому действию.',
+  404: 'Не найдено.',
+  409: 'Действие сейчас невозможно. Обновите страницу и попробуйте снова.',
+  413: 'Файл слишком большой.',
+  415: 'Неподдерживаемый тип файла.',
+  422: 'Проверьте правильность заполнения полей.',
+  429: 'Слишком много запросов. Подождите немного и попробуйте снова.',
+};
+
+const GENERIC_ERROR = 'Что-то пошло не так. Попробуйте ещё раз.';
+
+function hasCyrillic(value) {
+  return /[а-яё]/i.test(value);
+}
+
 function errorMessage(body, status) {
   if (body && typeof body === 'object') {
     const detail = body.detail;
-    if (typeof detail === 'string') return detail;
+    if (typeof detail === 'string' && detail.trim()) {
+      const key = detail.trim();
+      if (Object.hasOwn(ERROR_MESSAGES, key)) return ERROR_MESSAGES[key];
+      if (hasCyrillic(key)) return key;
+      return STATUS_MESSAGES[status] || GENERIC_ERROR;
+    }
     if (detail && typeof detail === 'object') {
       if (Array.isArray(detail.missing_fields)) {
-        return `Заполните обязательные поля: ${detail.missing_fields.join(', ')}`;
+        return 'Заполните все обязательные поля и попробуйте снова.';
       }
-      return JSON.stringify(detail);
+      return STATUS_MESSAGES[status] || GENERIC_ERROR;
     }
-    if (Array.isArray(body)) return body.map((item) => item.msg || item.message).filter(Boolean).join('; ');
+    if (Array.isArray(body)) {
+      return STATUS_MESSAGES[status] || 'Проверьте правильность заполнения полей.';
+    }
   }
-  return `Ошибка API (${status})`;
+  if (status >= 500) return GENERIC_ERROR;
+  return STATUS_MESSAGES[status] || GENERIC_ERROR;
 }
 
 async function parseResponse(response) {

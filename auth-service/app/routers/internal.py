@@ -155,3 +155,37 @@ async def resolve_users(
         for user in users
     ]
 
+
+def _require_notification_service(request: Request) -> None:
+    supplied = request.headers.get("X-Notification-Token", "")
+    if not hmac.compare_digest(supplied, settings.notification_service_shared_secret):
+        raise HTTPException(status_code=403, detail="Notification service required")
+
+
+@router.get("/users/{user_id}/notification-target")
+async def notification_target(user_id: UUID, request: Request, session: AsyncSession = Depends(get_db)) -> dict:
+    """Email and notification preferences for the trusted notification service."""
+    _require_notification_service(request)
+    user = await session.scalar(select(User).where(User.user_id == user_id))
+    if user is None:
+        raise HTTPException(status_code=404, detail="User not found")
+    return {
+        "user_id": str(user.user_id),
+        "email": user.email,
+        "notification_preferences": user.notification_preferences or {},
+        "is_active": user.is_active,
+        "is_banned": user.is_banned,
+    }
+
+
+@router.get("/moderators")
+async def list_moderators(request: Request, session: AsyncSession = Depends(get_db)) -> dict:
+    """Stable UUIDs of active moderators for the trusted notification service."""
+    _require_notification_service(request)
+    moderators = (await session.scalars(
+        select(User.user_id).where(
+            User.role == "moderator", User.is_active.is_(True), User.is_banned.is_(False)
+        )
+    )).all()
+    return {"user_ids": [str(user_id) for user_id in moderators]}
+

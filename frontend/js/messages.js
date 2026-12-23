@@ -635,6 +635,9 @@ async function openConversation(conversation) {
   let openingTopic = null;
   let conversationReady = false;
   renderConversations();
+  // Подводим активный диалог к видимой области списка, чтобы после перехода по
+  // уведомлению «ползунок» списка диалогов не оставался в стороне от выбранного чата.
+  $('#conversation-list .conversation-link.is-active')?.scrollIntoView({ block: 'nearest' });
   const feed = $('#message-feed');
   const heading = $('#conversation-heading');
   const name = $('.conversation-heading__name', heading);

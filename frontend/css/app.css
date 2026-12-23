@@ -186,6 +186,42 @@ html:not([data-app-role]) .layout:not(.listing-guest-layout) .sidebar .nav {
   color: var(--color-background);
 }
 .miero-confirm__confirm:hover { background: #7c0e1d; border-color: #7c0e1d; }
+.miero-notification { width: min(30rem, calc(100vw - 2rem)); }
+.miero-notification__head { display: flex; flex-direction: column; gap: .35rem; }
+.miero-notification__title { margin: 0; color: var(--color-primary); font: 700 20px/1.25 var(--font-display); }
+.miero-notification__time { color: #82756e; font: 400 12px/1.4 var(--font-mono); }
+.miero-notification__text {
+  margin: .9rem 0 0;
+  color: var(--color-dark);
+  font: 400 14px/1.65 var(--font-mono);
+  overflow-wrap: anywhere;
+  white-space: pre-line;
+}
+.miero-notification .miero-dialog__actions { margin-top: 1.4rem; }
+.miero-notification__close {
+  min-height: 42px;
+  padding: 0 1.25rem;
+  border: 1px solid rgba(104, 10, 24, .55);
+  border-radius: 999px;
+  background: transparent;
+  color: var(--color-primary);
+  font: 600 13px var(--font-mono);
+  cursor: pointer;
+  transition: background var(--transition-fast), color var(--transition-fast);
+}
+.miero-notification__close:hover { background: var(--color-primary); color: var(--color-background); }
+.miero-notification__go {
+  min-height: 42px;
+  padding: 0 1.25rem;
+  border: 1px solid var(--color-primary);
+  border-radius: 999px;
+  background: var(--color-primary);
+  color: var(--color-background);
+  font: 600 13px var(--font-mono);
+  cursor: pointer;
+  transition: background var(--transition-fast), border-color var(--transition-fast);
+}
+.miero-notification__go:hover { background: #7c0e1d; border-color: #7c0e1d; }
 [hidden] { display: none !important; }
 @media (max-width: 480px) {
   .notification-center { max-height: min(70vh, calc(100vh - 24px)); }

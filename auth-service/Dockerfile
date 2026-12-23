@@ -10,6 +10,8 @@ COPY shared/shared ./shared
 RUN --mount=type=cache,target=/root/.cache/pip pip install -e /shared
 COPY auth-service/requirements.txt .
 RUN --mount=type=cache,target=/root/.cache/pip pip install -r requirements.txt
+ARG CACHEBUST=1
+RUN echo "cachebust $CACHEBUST"
 COPY auth-service/app ./app
 COPY auth-service/app/templates ./app/templates
 COPY auth-service/alembic ./alembic

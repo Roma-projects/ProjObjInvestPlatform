@@ -32,7 +32,7 @@ class NotificationConsumer:
         )
         await channel.declare_queue("notification.events.dlq", durable=True)
         for exchange, key in (
-            (listings, "listing.*"), (auth, "auth.security_event"), (messaging, "message.new"),
+            (listings, "listing.#"), (auth, "auth.security_event"), (messaging, "message.new"),
             (listings, "moderation.user.blacklisted"), (listings, "moderation.user.unblocked"),
         ):
             await queue.bind(exchange, routing_key=key)

@@ -36,6 +36,7 @@ class Settings(BaseSettings):
     gateway_shared_secret: str = Field(min_length=32)
     moderation_service_shared_secret: str = Field(min_length=32)
     analytics_auth_secret: str = Field(min_length=32)
+    notification_service_shared_secret: str = Field(min_length=32)
     rabbitmq_url: str
     cors_origins: str = "http://localhost:3000"
     avatar_upload_dir: str = "/auth_avatars"

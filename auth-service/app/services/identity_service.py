@@ -99,7 +99,7 @@ class IdentityService:
             is_active=True,
             email_verified=False,
             phone_verified=False,
-            notification_preferences={"listing": True, "messages": True, "security": True},
+            notification_preferences={"listing": True, "messages": True, "security": True, "email": False},
         )
         self.session.add(user)
         await self.session.flush()

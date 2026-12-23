@@ -129,12 +129,28 @@
 .analytics-dashboard .analytics__alert-count { display: grid; min-width: 28px; height: 28px; place-items: center; border-radius: 20px; background: #f4eee7; font: 600 12px var(--font-mono); }
 .analytics-dashboard .analytics__empty { padding: 18px; color: #817773; font-size: 13px; }
 .moderator-favorites { --color-primary: #194ca0; --color-nav-active: #d7e3f8; }
-.moderator-favorites .listing__price { color: #194ca0; }
+.moderator-favorites .listing__price,
+.moderator-favorites .listing__fav,
+.moderator-favorites .listing__menu,
+.moderator-favorites .listing__check,
+.moderator-favorites .status { color: #194ca0; }
+.moderator-favorites .listing__fav .icon { color: #194ca0; }
+.moderator-favorites .listing { border-color: #c7d6ed; background: #fff; }
+.moderator-favorites .listing__desc { background: #edf3fc; }
+.moderator-favorites .listing__fav img { filter: brightness(0) saturate(100%) invert(23%) sepia(53%) saturate(1711%) hue-rotate(195deg) brightness(91%) contrast(94%); }
+.moderator-favorites .status { border-color: #194ca0; }
+.moderator-favorites .status--active { border-color: #194ca0; color: #194ca0; }
+.moderator-favorites .miero-empty { border-color: #9db5da; background: #edf3fc; color: #192d50; }
+.moderator-favorites .miero-empty a { color: #194ca0; }
+.moderator-favorites .miero-empty a:hover { color: #12376f; }
+.moderator-favorites :focus-visible { outline-color: #194ca0; }
+.moderator-favorites .page-head__bell:hover { color: #194ca0; }
 .moderator-favorites .sidebar { background: #192d50; }
 .moderator-favorites-content { padding: 34px clamp(18px, 4vw, 48px) 64px; }
 .moderator-favorites__note { max-width: 720px; margin: 4px 0 24px; color: #60708b; font-size: 13px; line-height: 1.6; }
 .moderator-favorites .nav__link--active,
 .moderator-favorites .nav__link--active:hover { background: #d7e3f8; color: #192d50; }
+@media (max-width: 720px) { .moderator-favorites-content { padding-bottom: 104px; } }
 @media (max-width: 900px) { .analytics-dashboard .analytics__metrics { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 @media (max-width: 560px) {
   .analytics-dashboard { padding: 22px 15px 70px; }

@@ -4343,7 +4343,7 @@ async function start() {
   void recordClientNavigation(pageName(), performance.getEntriesByType('navigation')[0]?.duration || 0);
 
   if (page === 'index.html') bindHome();
-  if (page === 'favorites.html') loadFavorites();
+  if (page === 'favorites.html' || page === 'moderator-favorites.html') void loadFavorites();
   if (page === 'my-listings.html') loadOwnListings();
   if (page === 'profile.html' || page === 'moderator-profile.html') loadProfile();
   if (page === 'listing.html') loadListingDetail();
@@ -4352,7 +4352,6 @@ async function start() {
   if (page === 'moderation-detail.html') bindModerationDetail();
   if (page === 'blacklist.html') bindBlacklist();
   if (page === 'analytics.html') void loadAnalyticsDashboard();
-  if (page === 'moderator-favorites.html') void loadFavorites();
 }
 
 function metricValue(rows, digits = 1) {

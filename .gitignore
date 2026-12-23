@@ -29,6 +29,8 @@ venv/
 node_modules/
 .idea/
 .vscode/
+!.vscode/
+!.vscode/settings.json
 dist/
 build/
 .pytest_cache/

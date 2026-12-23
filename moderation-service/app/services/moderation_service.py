@@ -144,6 +144,7 @@ class ModerationService:
             "listing_id": str(case.listing_id),
             "user_id": str(case.seller_id),
             "verification_level": case.verification_level,
+            "review_correlation_id": (case.listing_snapshot or {}).get("review_correlation_id"),
         }
         if reason:
             payload["user_safe_reason"] = reason

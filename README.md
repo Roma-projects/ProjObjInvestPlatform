@@ -18,7 +18,7 @@
 |---|---|---|
 | Frontend | Многостраничный HTML/CSS/JS клиент; загружается Nginx | Статические файлы в образе |
 | Nginx (`8080`) | Единственная общая HTTP-точка входа; `/api/*` → Gateway, `/ws/notifications` → Notification, `/tinode/*` → Tinode по проверяемому внутреннему TLS; раздаёт публичные файлы read-only | Член сетей `edge` и `backend`; public uploads и аватары смонтированы read-only |
-| API Gateway (`8000`) | Проверяет RS256 access JWT, роли/блокировки, rate limits; проксирует в Auth, Listing, Search, Moderation, Notification, Messaging; публикует `message.send` | Redis ACL user `gateway`; RabbitMQ; публичный JWT-ключ и отдельные downstream service tokens |
+| API Gateway (`8000`) | Проверяет RS256 access JWT, роли/блокировки, rate limits; проксирует в Auth, Listing, Search, Moderation, Analytics, Notification, Messaging; публикует `message.send` | Redis ACL user `gateway`; RabbitMQ; публичный JWT-ключ и отдельные downstream service tokens |
 | Auth (`8000`) | Регистрация, вход, сессии, профиль, подтверждение email и аватары; подписывает JWT | `auth_db` / роль `auth_app`; Redis ACL `auth`; RabbitMQ; только здесь JWT private key |
 | Listing (`8000`) | Черновики/объявления, загрузки, outbox и внутренние document endpoint для Moderation | `listing_db` / `listing_app`; RabbitMQ; `public_uploads`, `private_uploads` |
 | Moderation (`8000`) | Очередь проверок, решения и blacklist; получает закрытый документ внутренним вызовом Listing | `moderation_db` / `moderation_app`; RabbitMQ; только внутренний снимок объявления и ссылки на закрытые документы |
@@ -29,12 +29,15 @@
 | Messaging (`8000`) | Принимает сообщения из `messaging.in`, координирует работу клиента с Tinode | `messaging_db` / `messaging_app` в PostgreSQL; внутренние Auth/Gateway endpoints; отдельные Tinode credentials |
 | Tinode (`6060`, HTTPS внутри) | Хранит и обслуживает диалоги, сообщения и медиа; Nginx проверяет внутренний сертификат | `tinode_db` / `tinode_app` в PostgreSQL; `messaging_uploads`; внутренний TLS |
 | Notification (`8000`) | Хранит in-app уведомления; выдаёт авторизованный WebSocket через короткоживущий одноразовый ticket | MongoDB `notification_db` / `notification_app`; RabbitMQ; WebSocket наружу только через Nginx |
+| Analytics (`8000`) | Метрики Prometheus и активные оповещения Alertmanager; дашборд доступен только модераторам, сбор анонимной навигации — через Gateway | Prometheus и Alertmanager доступны только внутри `backend`; TSDB ограничена временем и объёмом хранения |
+| Prometheus (`9090`, internal) | Сбор `/metrics`, запросы дашборда и вычисление alert rules | `prometheus_data`; хранение по умолчанию 15 дней и до `10GB` TSDB; порт не публикуется на хост |
+| Alertmanager (`9093`, internal) | Группировка/доставка срабатываний внутреннему Analytics webhook | `alertmanager_data`, секрет webhook в `alertmanager_secrets`; порт не публикуется на хост |
 | PostgreSQL 15 | Реляционные данные Auth, Listing, Moderation, Analytic AI, Messaging и Tinode | Отдельная БД и непривилегированная роль на сервис; TLS включён на сервере; именованный volume `postgres_data` |
 | MongoDB 7 | Документные данные Search, Analytic Scripts, Parsers и Notification | Включена auth; root используется только bootstrap/администрированием; отдельные app users с `readWrite` на собственную БД; `mongo_data` |
 | Redis 7 | Rate-limit, blacklist, кэш, временное состояние | ACL-пользователи с разными паролями и ограниченными key patterns; `redis_data` |
 | RabbitMQ 3.12 | Durable topic exchanges/queues, dead-letter queues и асинхронная связь | Логин/пароль из `.env`; AMQP доступен только в backend-сети; Management UI привязан к `127.0.0.1`; `rabbitmq_data` |
 
-Compose определяет две пользовательские сети: `edge` (входной proxy) и `backend` (сервисы и инфраструктура). Само наличие bridge-сети не является per-service firewall: по умолчанию контейнеры backend могут устанавливать соединения друг с другом. MongoDB и RabbitMQ Management доступны только через loopback хоста (`127.0.0.1`), но это всё же host ports. Для Kubernetes production требования к TLS, сетевым политикам, Secret-хранилищу, шифрованию persistent volumes и pod security приведены в [`SECURITY_DEPLOYMENT.md`](SECURITY_DEPLOYMENT.md).
+Compose определяет две пользовательские сети: `edge` (входной proxy) и `backend` (сервисы и инфраструктура). Само наличие bridge-сети не является per-service firewall: по умолчанию контейнеры backend могут устанавливать соединения друг с другом. MongoDB и RabbitMQ Management доступны только через loopback хоста (`127.0.0.1`), но это всё же host ports. Prometheus и Alertmanager не публикуют порты на хост и доступны через Analytics только во внутренней сети Compose. Для Kubernetes production требования к TLS, сетевым политикам, Secret-хранилищу, шифрованию persistent volumes и pod security приведены в [`SECURITY_DEPLOYMENT.md`](SECURITY_DEPLOYMENT.md).
 
 ### Основной сценарий объявления
 
@@ -66,6 +69,7 @@ flowchart LR
     Gateway -->|"service token"| Search["Search + Catalog"]
     Gateway -->|"service token"| Messaging["Messaging"]
     Gateway -->|"service token"| Notification
+    Gateway -->|"moderator-only dashboard"| Analytics["Analytics"]
     Gateway -->|"message.send"| MQ[("RabbitMQ")]
     MQ -->|"messaging.in"| Messaging
     Messaging -->|"API / client integration"| Tinode
@@ -92,6 +96,14 @@ flowchart LR
     MQ -->|"notification.events"| Notification
     MQ -->|"message.new / auth.security_event"| Notification
   end
+
+  subgraph monitoring["Внутренний мониторинг"]
+    Prometheus
+    Alertmanager
+  end
+  Analytics -->|"PromQL / alerts"| Prometheus["Prometheus"]
+  Prometheus -->|"notifications"| Alertmanager["Alertmanager"]
+  Alertmanager -->|"authenticated webhook"| Analytics
 
   subgraph stores["Isolated data stores / named volumes"]
     PG[("PostgreSQL 15")]
@@ -169,7 +181,9 @@ docker compose up --build -d
 docker compose ps
 ```
 
-Откройте `http://localhost:8080`. API доступен через `/api/`; например, Auth — `/api/auth/register`, каталог — `/api/catalog`. RabbitMQ Management UI доступен на `http://localhost:15672` только с Docker-хоста (Compose привязывает порт к `127.0.0.1`). MongoDB также публикует loopback-порт для локальной разработки; PostgreSQL, Redis, AMQP и backend API портов на хост не публикуют.
+Откройте `http://localhost:8080`. API доступен через `/api/`; например, Auth — `/api/auth/register`, каталог — `/api/catalog`. Панель метрик/оповещений модератора доступна в приложении через `analytics.html` (API: `/api/analytics/dashboard` и `/api/analytics/alerts`). Prometheus и Alertmanager не имеют host-портов: используйте Analytics UI/API либо `docker compose logs -f prometheus alertmanager analytics-service` для диагностики. RabbitMQ Management UI доступен на `http://localhost:15672` только с Docker-хоста (Compose привязывает порт к `127.0.0.1`). MongoDB также публикует loopback-порт для локальной разработки; PostgreSQL, Redis, AMQP и backend API портов на хост не публикуют.
+
+Prometheus хранит данные не дольше 15 дней и ограничивает размер TSDB значением `PROMETHEUS_RETENTION_SIZE` (по умолчанию `10GB`; задаётся в корневом `.env`). Ограничение размера относится к блокам TSDB и **не является жёстким лимитом размера всего Docker volume**: WAL, head block и служебные данные требуют дополнительного дискового места. Подбирайте лимит ниже доступного объёма диска и наблюдайте за свободным местом; для изменения примените `docker compose up -d prometheus`.
 
 ### Полный сброс данных и пересоздание защищённого окружения
 
@@ -238,6 +252,7 @@ docker compose logs -f api-gateway auth-service listing-service
 | Parsers | [parsers/README.md](parsers/README.md) |
 | Messaging | [messaging-service/README.md](messaging-service/README.md) |
 | Notification | [notification-service/README.md](notification-service/README.md) |
+| Analytics и мониторинг | [analytics-service/README.md](analytics-service/README.md) |
 
 ## Структура
 
@@ -255,6 +270,8 @@ real-estate-aggregator/
 ├── parsers/
 ├── messaging-service/
 ├── notification-service/
+├── analytics-service/          # защищённый dashboard Prometheus / Alertmanager
+├── monitoring/                 # scrape targets, alert rules и Alertmanager config
 ├── frontend/                  # многостраничный HTML/CSS/JS-клиент и API-обёртки
 └── nginx/                     # внешний HTTP edge
 ```
@@ -284,6 +301,10 @@ source .venv/bin/activate
 python -m pip install --upgrade pip
 python -m pip install -r requirements.txt
 ```
+
+### VS Code / Pylance
+
+В корневом workspace уже заданы путь к `.venv` и `python.analysis.extraPaths` для каталога `shared/`. Если VS Code сохранил выбранный ранее интерпретатор, выполните **Python: Select Interpreter** и укажите `.venv` текущего репозитория. Для локального запуска сервисов установите общий пакет в это окружение из корня проекта: `python -m pip install -e .\shared`; для одной только индексации Pylance дополнительный путь уже настроен.
 
 Чтобы выйти из виртуального окружения, выполните `deactivate`.
 

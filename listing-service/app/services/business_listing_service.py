@@ -269,6 +269,25 @@ class BusinessListingService:
         )
         return to_response(row)
 
+    async def restore(self, user_id: UUID, listing_id: UUID) -> BusinessListingResponse:
+        if await self.session.get(BlockedUser, user_id):
+            raise HTTPException(status_code=403, detail="Account is blocked")
+        row = await self.get(user_id, listing_id)
+        if row.status not in {"rejected", "withdrawn", "removed", "blocked"}:
+            raise HTTPException(status_code=409, detail="Only archived listings can be restored")
+        row.status = "draft"
+        reports = dict(row.analytics_results or {})
+        reports["requires_re_review"] = True
+        reports["review_correlation_id"] = str(uuid.uuid4())
+        reports.pop("completion_event_queued", None)
+        reports.pop("removal_event_queued", None)
+        row.analytics_results = reports
+        await self.session.flush()
+        await self.session.refresh(
+            row, attribute_names=["id", "status", "verification_status", "created_at", "updated_at"]
+        )
+        return to_response(row)
+
     async def update_draft(self, user_id: UUID, listing_id: UUID, body: BusinessListingDraft) -> BusinessListingResponse:
         row = await self.get(user_id, listing_id)
         if row.status not in {"draft", "published"}:

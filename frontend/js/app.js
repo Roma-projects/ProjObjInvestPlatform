@@ -23,6 +23,7 @@ import {
   updateListing,
   uploadListingFile,
   replaceListingPhoto,
+  restoreListing,
 } from '../src/services/listings.js';
 import {
   addToBlacklist,
@@ -106,6 +107,38 @@ function notify(message, kind = 'info') {
   toast.classList.toggle('miero-toast--error', kind === 'error');
   clearTimeout(notify.timeout);
   notify.timeout = setTimeout(() => toast.remove(), 5200);
+}
+
+function confirmDialog({ title, message, confirmLabel = 'Подтвердить', cancelLabel = 'Отмена' }) {
+  return new Promise((resolve) => {
+    let dialog = $('.miero-confirm');
+    if (!dialog) {
+      dialog = document.createElement('dialog');
+      dialog.className = 'miero-confirm';
+      document.body.append(dialog);
+    }
+    dialog.innerHTML = `
+      <form class="miero-confirm__form">
+        <h2 class="miero-confirm__title">${title}</h2>
+        <p class="miero-confirm__text">${message}</p>
+        <div class="miero-confirm__actions">
+          <button type="button" class="miero-confirm__cancel" data-confirm-cancel>${cancelLabel}</button>
+          <button type="submit" class="miero-confirm__confirm">${confirmLabel}</button>
+        </div>
+      </form>`;
+    const settle = (value) => {
+      dialog.close();
+      dialog.remove();
+      resolve(value);
+    };
+    $('[data-confirm-cancel]', dialog).addEventListener('click', () => settle(false));
+    dialog.addEventListener('cancel', () => settle(false));
+    $('.miero-confirm__form', dialog).addEventListener('submit', (event) => {
+      event.preventDefault();
+      settle(true);
+    }, { once: true });
+    dialog.showModal();
+  });
 }
 
 const notificationTitles = {
@@ -1070,7 +1103,11 @@ async function loadOwnListings() {
         deleteButton.addEventListener('click', async (event) => {
           event.preventDefault();
           event.stopPropagation();
-          if (!confirm('Удалить этот черновик и прикреплённые к нему файлы?')) return;
+          if (!(await confirmDialog({
+            title: 'Удалить черновик?',
+            message: 'Черновик и прикреплённые к нему файлы будут удалены безвозвратно.',
+            confirmLabel: 'Удалить',
+          }))) return;
           deleteButton.disabled = true;
           try {
             await deleteListing(item.id);
@@ -1114,7 +1151,11 @@ async function loadOwnListings() {
         withdrawButton.addEventListener('click', async (event) => {
           event.preventDefault();
           event.stopPropagation();
-          if (!confirm('Снять объявление с публикации?')) return;
+          if (!(await confirmDialog({
+            title: 'Снять с публикации?',
+            message: 'Объявление будет скрыто из каталога, и покупатели перестанут его видеть.',
+            confirmLabel: 'Снять',
+          }))) return;
           withdrawButton.disabled = true;
           try {
             await deleteListing(item.id);
@@ -1129,6 +1170,26 @@ async function loadOwnListings() {
           }
         });
         $('.listing__aside', card)?.append(editButton, withdrawButton);
+      }
+      if (['rejected', 'withdrawn', 'removed', 'blocked'].includes(status)) {
+        const restoreButton = document.createElement('button');
+        restoreButton.type = 'button';
+        restoreButton.className = 'listing__restore-archive';
+        restoreButton.textContent = 'Восстановить';
+        restoreButton.addEventListener('click', async (event) => {
+          event.preventDefault();
+          event.stopPropagation();
+          restoreButton.disabled = true;
+          try {
+            await restoreListing(item.id);
+            try { localStorage.setItem(ACTIVE_DRAFT_KEY, item.id); } catch { /* storage may be disabled */ }
+            location.href = `create-listing.html#${encodeURIComponent(item.id)}`;
+          } catch (error) {
+            notify(error.message, 'error');
+            restoreButton.disabled = false;
+          }
+        });
+        $('.listing__aside', card)?.append(restoreButton);
       }
       if (template && $('.listing__aside .listing__top', card)) {
         let badge = $('.status', card);

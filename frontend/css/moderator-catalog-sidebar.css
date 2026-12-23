@@ -42,3 +42,12 @@ html[data-app-role="moderator"] .layout .nav__link--active:hover {
   background: var(--color-muted);
   color: var(--color-dark);
 }
+/* Тот же формат пунктов, что на остальных страницах модератора (см. moderator-sidebar.css). */
+html[data-app-role="moderator"] .layout .nav {
+  gap: 5px;
+}
+html[data-app-role="moderator"] .layout .nav__text {
+  font-family: var(--font-mono);
+  font-size: 13px;
+  line-height: 1.15;
+}

@@ -89,6 +89,23 @@ function profileUrl(conversation) {
     : null;
 }
 
+/**
+ * Возвращает безопасный URL аватара собеседника, если значение — путь вида
+ * /public/avatars/* на том же домене. Иначе null (оставляем инициал).
+ */
+function conversationAvatarUrl(value) {
+  if (typeof value !== 'string' || !value) return null;
+  try {
+    const url = new URL(value, location.href);
+    if (url.origin === location.origin && url.pathname.startsWith('/public/avatars/')) {
+      return url.href.replaceAll('"', '%22');
+    }
+  } catch {
+    /* Некорректный URL аватара — оставляем инициал. */
+  }
+  return null;
+}
+
 function formatFileSize(size) {
   return size < 1024 * 1024 ? `${Math.max(1, Math.round(size / 1024))} КБ` : `${(size / (1024 * 1024)).toFixed(1)} МБ`;
 }
@@ -139,6 +156,11 @@ function renderConversations() {
     const avatar = document.createElement('span');
     avatar.className = 'conversation-avatar';
     avatar.textContent = (conversation.title || 'П').slice(0, 1).toLocaleUpperCase('ru-RU');
+    const avatarUrl = conversationAvatarUrl(conversation.avatar);
+    if (avatarUrl) {
+      avatar.style.backgroundImage = `url("${avatarUrl}")`;
+      avatar.classList.add('conversation-avatar--image');
+    }
     const detail = document.createElement('span');
     detail.className = 'conversation-details';
     const titleRow = document.createElement('span');
@@ -734,8 +756,11 @@ async function openConversation(conversation) {
     const conversationTitle = result.title || conversation.title || result.peer?.public?.fn || 'Пользователь';
     if (name) setTitleWithRole(name, conversationTitle, conversation.is_moderator);
     if (avatar) avatar.textContent = conversationTitle.slice(0, 1).toLocaleUpperCase('ru-RU');
-    const peerPhoto = result.peer?.public?.photo;
-    if (avatar && typeof peerPhoto === 'string' && /^\/public\/avatars\/[a-f0-9]{32}\.png$/.test(peerPhoto)) {
+    // Актуальный аватар берём из identity (auth-service) — Tinode's public.photo мог устареть,
+    // если фото загрузили уже после создания Tinode-аккаунта.
+    const peerPhoto = conversationAvatarUrl(conversation.avatar)
+      || conversationAvatarUrl(result.peer?.public?.photo);
+    if (avatar && peerPhoto) {
       avatar.style.backgroundImage = `url("${peerPhoto}")`;
       avatar.classList.add('conversation-avatar--image');
     } else if (avatar) {
@@ -790,7 +815,7 @@ async function refreshConversations({ openSelected = true } = {}) {
       return;
     }
     const peer = await getTinodePeerForUser(requestedUid);
-    const selected = { id: requestedUid, participant_id: requestedUid, tinode_uid: peer.uid, title: peer.title, is_moderator: peer.is_moderator };
+    const selected = { id: requestedUid, participant_id: requestedUid, tinode_uid: peer.uid, title: peer.title, avatar: peer.avatar, is_moderator: peer.is_moderator };
     selectedConversation = selected;
     await openConversation(selected);
   } else if (requestedUid.startsWith('usr') && selectedConversation?.id !== requestedUid && openSelected) {

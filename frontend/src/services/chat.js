@@ -262,6 +262,7 @@ export function getConversations() {
         tinode_uid: peerUid,
         tinode_topic: topic.name,
         title,
+        avatar: identity?.avatar || null,
         is_moderator: identity?.role === 'moderator',
         unread_count: topic.unread || 0,
         last_message_at: topic.touched,
@@ -423,6 +424,7 @@ export async function getTinodePeerForUser(userId) {
     first_name: mapping.first_name,
     last_name: mapping.last_name,
     title: [mapping.first_name, mapping.last_name].filter(Boolean).join(' '),
+    avatar: mapping.avatar || null,
     is_moderator: mapping.role === 'moderator',
   };
 }

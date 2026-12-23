@@ -46,6 +46,16 @@ html[data-app-role="moderator"] .layout .nav__link {
   height: 44px;
   padding: 7px 18px;
 }
+/* Единый межстрочный интервал и шаг между пунктами: эталон — страница профиля модератора.
+   Перекрывает messages-layout.css (gap 6px, line-height 1.45) и catalog.css (gap 6px). */
+html[data-app-role="moderator"] .layout .nav {
+  gap: 5px;
+}
+html[data-app-role="moderator"] .layout .nav__text {
+  font-family: var(--font-mono);
+  font-size: 13px;
+  line-height: 1.15;
+}
 
 /* Иконки наследуют цвет пункта (как в blacklist.css). Заливка SVG не переопределяется. */
 .layout .nav__link .icon {
@@ -93,4 +103,14 @@ html[data-app-role="moderator"] .layout .nav__link {
 }
 .layout .sidebar .nav__link--active .icon svg [stroke]:not([stroke="none"]) {
   stroke: var(--color-dark);
+}
+
+/* Мобильная нижняя панель «Сообщений модератора»: только иконки по центру, как на
+   остальных страницах модератора. Перекрывает html[data-app-role] .nav__link
+   (padding 7px 18px), который сдвигал иконки влево на узких экранах. */
+@media (max-width: 720px) {
+  html[data-app-role="moderator"] .messages-page .nav__link {
+    justify-content: center;
+    padding: 0;
+  }
 }

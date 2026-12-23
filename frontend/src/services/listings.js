@@ -29,6 +29,12 @@ export function beginEditListing(id) {
   });
 }
 
+export function restoreListing(id) {
+  return apiRequest(API_BASE.listings, `/api/listings/${encodeURIComponent(id)}/restore`, {
+    method: 'POST',
+  });
+}
+
 export function deleteListing(id) {
   return apiRequest(API_BASE.listings, `/api/listings/${encodeURIComponent(id)}`, {
     method: 'DELETE',

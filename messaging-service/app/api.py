@@ -119,6 +119,9 @@ async def _lookup_profile(request: Request, user_id: UUID) -> dict:
     return {
         "first_name": profile.get("first_name"),
         "last_name": profile.get("last_name"),
+        # Аватар отдаётся как путь /public/avatars/*; клиент использует его для
+        # фото собеседника в списке диалогов и в шапке переписки.
+        "avatar": profile.get("avatar"),
         # Роль берётся только из доверенного internal-ответа auth-service; клиент её не задаёт.
         "role": role if role in {"user", "moderator"} else "user",
     }

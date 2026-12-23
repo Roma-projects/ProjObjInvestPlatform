@@ -217,7 +217,8 @@
 /* Кнопки владельца опубликованного объявления: цвета и формы из общей палитры
    (variables.css), как у .btn--outline и .btn--primary в каталоге. */
 .listing__edit-active,
-.listing__withdraw-active {
+.listing__withdraw-active,
+.listing__restore-archive {
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -234,11 +235,13 @@
   cursor: pointer;
   transition: background var(--transition-fast), color var(--transition-fast), opacity var(--transition-fast);
 }
-.listing__edit-active {
+.listing__edit-active,
+.listing__restore-archive {
   background: transparent;
   color: var(--color-primary);
 }
-.listing__edit-active:hover {
+.listing__edit-active:hover,
+.listing__restore-archive:hover {
   background: var(--color-primary);
   color: var(--color-background);
 }
@@ -250,12 +253,14 @@
   background: var(--color-dark);
 }
 .listing__edit-active:focus-visible,
-.listing__withdraw-active:focus-visible {
+.listing__withdraw-active:focus-visible,
+.listing__restore-archive:focus-visible {
   outline: 2px solid var(--color-accent);
   outline-offset: 2px;
 }
 .listing__edit-active:disabled,
-.listing__withdraw-active:disabled {
+.listing__withdraw-active:disabled,
+.listing__restore-archive:disabled {
   cursor: wait;
   opacity: .65;
 }

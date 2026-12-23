@@ -83,6 +83,45 @@ class ListingEditLifecycleTests(unittest.IsolatedAsyncioTestCase):
         self.session.delete.assert_not_awaited()
         self.assertEqual(self.session.add.call_args.args[0].routing_key, "listing.removed")
 
+    async def test_restoring_archived_listing_returns_to_draft(self) -> None:
+        listing = make_listing(status="rejected", review_correlation_id="old-review")
+        service = BusinessListingService(self.session)
+        service.get = AsyncMock(return_value=listing)
+        self.session.get = AsyncMock(return_value=None)  # account is not blocked
+        self.session.refresh = AsyncMock(side_effect=lambda row, **kwargs: None)
+
+        result = await service.restore(listing.user_id, listing.id)
+
+        self.assertEqual(result.status, "draft")
+        self.assertTrue(listing.analytics_results["requires_re_review"])
+        self.assertTrue(listing.analytics_results["review_correlation_id"])
+        self.assertNotEqual(listing.analytics_results["review_correlation_id"], "old-review")
+        self.assertEqual(self.session.add.call_count, 0)  # no removal event on restore
+        self.session.flush.assert_awaited_once()
+
+    async def test_restoring_active_listing_is_rejected(self) -> None:
+        listing = make_listing(status="published")
+        service = BusinessListingService(self.session)
+        service.get = AsyncMock(return_value=listing)
+        self.session.get = AsyncMock(return_value=None)
+
+        with self.assertRaises(HTTPException) as raised:
+            await service.restore(listing.user_id, listing.id)
+
+        self.assertEqual(raised.exception.status_code, 409)
+
+    async def test_restore_is_denied_for_blocked_account(self) -> None:
+        from app.models.business_listing import BlockedUser
+        listing = make_listing(status="blocked")
+        service = BusinessListingService(self.session)
+        service.get = AsyncMock(return_value=listing)
+        self.session.get = AsyncMock(return_value=BlockedUser(user_id=listing.user_id, reason=""))
+
+        with self.assertRaises(HTTPException) as raised:
+            await service.restore(listing.user_id, listing.id)
+
+        self.assertEqual(raised.exception.status_code, 403)
+
     async def test_stale_analysis_result_does_not_overwrite_current_review(self) -> None:
         listing = make_listing(status="processing", review_correlation_id="current-review")
         session = Mock()

@@ -29,15 +29,15 @@
 | Messaging (`8000`) | Принимает сообщения из `messaging.in`, координирует работу клиента с Tinode | `messaging_db` / `messaging_app` в PostgreSQL; внутренние Auth/Gateway endpoints; отдельные Tinode credentials |
 | Tinode (`6060`, HTTPS внутри) | Хранит и обслуживает диалоги, сообщения и медиа; Nginx проверяет внутренний сертификат | `tinode_db` / `tinode_app` в PostgreSQL; `messaging_uploads`; внутренний TLS |
 | Notification (`8000`) | Хранит in-app уведомления; выдаёт авторизованный WebSocket через короткоживущий одноразовый ticket | MongoDB `notification_db` / `notification_app`; RabbitMQ; WebSocket наружу только через Nginx |
-| Analytics (`8000`) | Метрики Prometheus и активные оповещения Alertmanager; дашборд доступен только модераторам, сбор анонимной навигации — через Gateway | Prometheus и Alertmanager доступны только внутри `backend`; TSDB ограничена временем и объёмом хранения |
-| Prometheus (`9090`, internal) | Сбор `/metrics`, запросы дашборда и вычисление alert rules | `prometheus_data`; хранение по умолчанию 15 дней и до `10GB` TSDB; порт не публикуется на хост |
-| Alertmanager (`9093`, internal) | Группировка/доставка срабатываний внутреннему Analytics webhook | `alertmanager_data`, секрет webhook в `alertmanager_secrets`; порт не публикуется на хост |
+| Analytics (`8000`) | Метрики Prometheus и активные оповещения Alertmanager; дашборд доступен только модераторам, сбор навигации — через Gateway | Prometheus и Alertmanager доступны только внутри `backend`; TSDB ограничена временем и объёмом хранения; webhook события пишет в журнал Analytics |
+| Prometheus (`9090`, внутренний) | Сбор `/metrics`, запросы дашборда и вычисление правил оповещения | `prometheus_data`; по умолчанию хранение до 15 дней и `10GB` TSDB; порт не публикуется на хост |
+| Alertmanager (`9093`, внутренний) | Группировка и доставка событий во внутренний webhook Analytics; внешние каналы не настроены | `alertmanager_data`, токен webhook в `alertmanager_secrets`; порт не публикуется на хост |
 | PostgreSQL 15 | Реляционные данные Auth, Listing, Moderation, Analytic AI, Messaging и Tinode | Отдельная БД и непривилегированная роль на сервис; TLS включён на сервере; именованный volume `postgres_data` |
 | MongoDB 7 | Документные данные Search, Analytic Scripts, Parsers и Notification | Включена auth; root используется только bootstrap/администрированием; отдельные app users с `readWrite` на собственную БД; `mongo_data` |
 | Redis 7 | Rate-limit, blacklist, кэш, временное состояние | ACL-пользователи с разными паролями и ограниченными key patterns; `redis_data` |
 | RabbitMQ 3.12 | Durable topic exchanges/queues, dead-letter queues и асинхронная связь | Логин/пароль из `.env`; AMQP доступен только в backend-сети; Management UI привязан к `127.0.0.1`; `rabbitmq_data` |
 
-Compose определяет две пользовательские сети: `edge` (входной proxy) и `backend` (сервисы и инфраструктура). Само наличие bridge-сети не является per-service firewall: по умолчанию контейнеры backend могут устанавливать соединения друг с другом. MongoDB и RabbitMQ Management доступны только через loopback хоста (`127.0.0.1`), но это всё же host ports. Prometheus и Alertmanager не публикуют порты на хост и доступны через Analytics только во внутренней сети Compose. Для Kubernetes production требования к TLS, сетевым политикам, Secret-хранилищу, шифрованию persistent volumes и pod security приведены в [`SECURITY_DEPLOYMENT.md`](SECURITY_DEPLOYMENT.md).
+Compose определяет две пользовательские сети: `edge` (входной proxy) и `backend` (сервисы и инфраструктура). Само наличие bridge-сети не является per-service firewall: по умолчанию контейнеры backend могут устанавливать соединения друг с другом. MongoDB и RabbitMQ Management доступны только через loopback хоста (`127.0.0.1`), но это всё же host ports. Prometheus и Alertmanager не публикуют порты на хост; Analytics читает их API и принимает защищённый webhook Alertmanager только во внутренней сети Compose. Для Kubernetes production требования к TLS, сетевым политикам, Secret-хранилищу, шифрованию persistent volumes и pod security приведены в [`SECURITY_DEPLOYMENT.md`](SECURITY_DEPLOYMENT.md).
 
 ### Основной сценарий объявления
 
@@ -98,12 +98,11 @@ flowchart LR
   end
 
   subgraph monitoring["Внутренний мониторинг"]
-    Prometheus
-    Alertmanager
+    Prometheus["Сбор метрик и правила"] -->|"сработавшие правила"| Alertmanager["Группировка и доставка"]
   end
-  Analytics -->|"PromQL / alerts"| Prometheus["Prometheus"]
-  Prometheus -->|"notifications"| Alertmanager["Alertmanager"]
-  Alertmanager -->|"authenticated webhook"| Analytics
+  Analytics -->|"PromQL и GET активных оповещений"| Prometheus
+  Analytics -->|"GET текущего списка"| Alertmanager
+  Alertmanager -->|"Bearer webhook: имя, уровень, сервис, состояние"| Analytics
 
   subgraph stores["Isolated data stores / named volumes"]
     PG[("PostgreSQL 15")]
@@ -139,6 +138,35 @@ flowchart LR
 ```
 
 Схема описывает основные рабочие потоки; сервисы также имеют health endpoints и собственные очереди повторной обработки/dead-letter. Подробности RabbitMQ exchanges и гарантий outbox см. в разделе [RabbitMQ topology](#rabbitmq-topology).
+
+### Маршрут оповещения
+
+```mermaid
+sequenceDiagram
+  participant P as Prometheus
+  participant A as Alertmanager
+  participant N as Analytics webhook
+  participant L as Журнал analytics-service
+  participant B as Браузер модератора
+  participant G as API Gateway
+  participant D as Analytics API
+  P->>A: Условие из alerts.yml сработало
+  Note over A: Группировка; первая отправка ожидает до 30 секунд
+  A->>N: POST /internal/alerts, Bearer из Docker secret
+  N->>N: Сверка токена; разрешённые поля ограничены
+  N->>L: Запись имени, серьёзности, сервиса и состояния
+  B->>G: Открыть analytics.html / обновить панель
+  G->>D: Запрос с проверенным JWT и служебным токеном
+  D->>A: GET /api/v2/alerts
+  A-->>D: Текущий список активных оповещений
+  D-->>B: Карточки активных событий
+```
+
+**Куда реально поступает оповещение:** настроенный receiver `platform-log` отправляет webhook на `Analytics /internal/alerts`. Analytics пишет краткую сводку в журнал контейнера; дальнейшая внешняя доставка в email, Telegram, Slack и подобные системы не настроена. Независимо от webhook, панель модератора получает актуальный список активных событий прямым запросом Analytics к Alertmanager API. Поэтому карточки панели отражают текущие активные оповещения, а журнал Analytics содержит факт webhook-доставки, в том числе разрешённые события (`send_resolved: true`). Подробности — в [документации Analytics](analytics-service/README.md).
+
+### Устройство страницы Analytics
+
+Страница `frontend/analytics.html` доступна через пункт «Аналитика» в навигации модератора. На ней расположены: кнопка «Обновить» и время последней загрузки; четыре карточки (скорость запросов, 5xx-ошибки, p95 задержки API и p95 загрузки страниц); график запросов за последний час; блок активных предупреждений со счётчиком и карточками «название — краткое описание — время начала». Критические оповещения выделяются цветовым индикатором. На мобильных ширинах карточки перестраиваются в более узкую сетку. Кнопка обновляет данные вручную; периодического автообновления нет. Пустое состояние показывает, что активных предупреждений нет; недоступность backend отображается как ошибка загрузки.
 
 ## Быстрый старт (Docker Compose)
 
@@ -181,7 +209,7 @@ docker compose up --build -d
 docker compose ps
 ```
 
-Откройте `http://localhost:8080`. API доступен через `/api/`; например, Auth — `/api/auth/register`, каталог — `/api/catalog`. Панель метрик/оповещений модератора доступна в приложении через `analytics.html` (API: `/api/analytics/dashboard` и `/api/analytics/alerts`). Prometheus и Alertmanager не имеют host-портов: используйте Analytics UI/API либо `docker compose logs -f prometheus alertmanager analytics-service` для диагностики. RabbitMQ Management UI доступен на `http://localhost:15672` только с Docker-хоста (Compose привязывает порт к `127.0.0.1`). MongoDB также публикует loopback-порт для локальной разработки; PostgreSQL, Redis, AMQP и backend API портов на хост не публикуют.
+Откройте `http://localhost:8080`. API доступен через `/api/`; например, Auth — `/api/auth/register`, каталог — `/api/catalog`. Страница метрик и активных предупреждений модератора — `http://localhost:8080/analytics.html`; она требует учётную запись с ролью модератора. Alertmanager посылает webhook внутрь Analytics, который пишет сводку в журнал; активные карточки страница получает отдельно по API. Внешние каналы оповещения не настроены. Prometheus и Alertmanager не имеют host-портов: диагностика — `docker compose logs -f prometheus alertmanager analytics-service`. RabbitMQ Management UI доступен на `http://localhost:15672` только с Docker-хоста (Compose привязывает порт к `127.0.0.1`). MongoDB также публикует loopback-порт для локальной разработки; PostgreSQL, Redis, AMQP и backend API портов на хост не публикуют.
 
 Prometheus хранит данные не дольше 15 дней и ограничивает размер TSDB значением `PROMETHEUS_RETENTION_SIZE` (по умолчанию `10GB`; задаётся в корневом `.env`). Ограничение размера относится к блокам TSDB и **не является жёстким лимитом размера всего Docker volume**: WAL, head block и служебные данные требуют дополнительного дискового места. Подбирайте лимит ниже доступного объёма диска и наблюдайте за свободным местом; для изменения примените `docker compose up -d prometheus`.
 
@@ -253,6 +281,7 @@ docker compose logs -f api-gateway auth-service listing-service
 | Messaging | [messaging-service/README.md](messaging-service/README.md) |
 | Notification | [notification-service/README.md](notification-service/README.md) |
 | Analytics и мониторинг | [analytics-service/README.md](analytics-service/README.md) |
+| Analytics и мониторинг | [analytics-service/README.md](analytics-service/README.md) |
 
 ## Структура
 
@@ -304,7 +333,7 @@ python -m pip install -r requirements.txt
 
 ### VS Code / Pylance
 
-В корневом workspace уже заданы путь к `.venv` и `python.analysis.extraPaths` для каталога `shared/`. Если VS Code сохранил выбранный ранее интерпретатор, выполните **Python: Select Interpreter** и укажите `.venv` текущего репозитория. Для локального запуска сервисов установите общий пакет в это окружение из корня проекта: `python -m pip install -e .\shared`; для одной только индексации Pylance дополнительный путь уже настроен.
+Для корневой папки репозитория путь к `.venv` и `shared/` настроен в `.vscode/settings.json`; для случая, когда открыта только папка `analytics-service`, добавлены отдельные настройки в `analytics-service/.vscode/settings.json`. Выберите интерпретатор текущего репозитория командой **Python: Select Interpreter**: `.venv/Scripts/python.exe` в Windows или `.venv/bin/python` в Linux/macOS. Общий пакет уже ставится командой `python -m pip install -r requirements.txt`; если его нет в выбранном окружении, установите из корня проекта `python -m pip install -e ./shared`. Проверьте именно выбранным Python: `python -c "import sys, shared.observability; print(sys.executable); print(shared.observability.__file__)"`. После смены интерпретатора выполните **Python: Restart Language Server**. Не используйте venv от соседнего проекта.
 
 Чтобы выйти из виртуального окружения, выполните `deactivate`.
 

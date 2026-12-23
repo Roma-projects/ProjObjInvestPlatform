@@ -1,7 +1,7 @@
 """Regression tests for internal gateway and moderator authorization."""
 
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 import httpx
 from fastapi import HTTPException
@@ -28,6 +28,49 @@ def make_request(headers: dict[str, str] | None = None) -> Request:
 
 
 class AnalyticsAuthorizationTests(unittest.IsolatedAsyncioTestCase):
+    async def test_alert_webhook_logs_safe_summary_and_accepts_resolved_notification(self) -> None:
+        from app.main import receive_alert
+
+        request = make_request({"authorization": "Bearer expected-token"})
+        payload = {
+            "status": "resolved",
+            "alerts": [{
+                "status": "resolved",
+                "labels": {"alertname": "HighServerErrorRate", "severity": "warning", "service": "listing-service"},
+                "startsAt": "2026-05-02T10:00:00Z",
+                "annotations": {"summary": "5xx error rate exceeded threshold"},
+            }],
+        }
+
+        with (
+            patch("app.main.ALERTMANAGER_WEBHOOK_TOKEN_FILE", "expected-token-file"),
+            patch("app.main.Path.read_text", new=Mock(return_value="expected-token\n")),
+            patch("app.main.logger.warning") as warning,
+        ):
+            response = await receive_alert(payload, request)
+
+        self.assertEqual(response, {"status": "accepted"})
+        warning.assert_called_once_with("Alertmanager notification %s", {
+            "alert": "HighServerErrorRate",
+            "severity": "warning",
+            "service": "listing-service",
+            "status": "resolved",
+        })
+
+    async def test_alert_webhook_rejects_invalid_bearer_token(self) -> None:
+        from app.main import receive_alert
+
+        request = make_request({"authorization": "Bearer wrong-token"})
+
+        with (
+            patch("app.main.ALERTMANAGER_WEBHOOK_TOKEN_FILE", "expected-token-file"),
+            patch("app.main.Path.read_text", return_value="expected-token"),
+        ):
+            with self.assertRaises(HTTPException) as raised:
+                await receive_alert({"alerts": []}, request)
+
+        self.assertEqual(raised.exception.status_code, 403)
+
     async def test_client_navigation_endpoint_accepts_gateway_token_without_user_role(self) -> None:
         transport = httpx.ASGITransport(app=app)
         with patch("app.main.GATEWAY_SECRET", "trusted-gateway-token"):

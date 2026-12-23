@@ -31,6 +31,8 @@ node_modules/
 .vscode/
 !.vscode/
 !.vscode/settings.json
+!analytics-service/.vscode/
+!analytics-service/.vscode/settings.json
 dist/
 build/
 .pytest_cache/

@@ -111,6 +111,7 @@ services:
       SMTP_START_TLS: ${SMTP_START_TLS:-true}
       REFRESH_COOKIE_SECURE: ${REFRESH_COOKIE_SECURE:-true}
       AVATAR_UPLOAD_DIR: /auth_avatars
+      CORS_ORIGINS: ${AUTH_CORS_ORIGINS:-https://mieroventure.ru}
       GATEWAY_SHARED_SECRET: ${AUTH_GATEWAY_SECRET:?Set AUTH_GATEWAY_SECRET in the root .env file}
       MODERATION_SERVICE_SHARED_SECRET: ${AUTH_MODERATION_SECRET:?Set AUTH_MODERATION_SECRET in the root .env file}
       ANALYTICS_AUTH_SECRET: ${ANALYTICS_AUTH_SECRET:?Set ANALYTICS_AUTH_SECRET in the root .env file}
@@ -147,7 +148,7 @@ services:
       PUBLIC_UPLOAD_DIR: /public_uploads
       PRIVATE_UPLOAD_DIR: /private_uploads
       UPLOAD_DIR: /tmp/uploads
-      CORS_ORIGINS: ${LISTING_CORS_ORIGINS:-http://localhost:3000}
+      CORS_ORIGINS: ${LISTING_CORS_ORIGINS:-https://mieroventure.ru}
       NOMINATIM_URL: ${NOMINATIM_URL:-https://nominatim.openstreetmap.org}
       NOMINATIM_USER_AGENT: ${NOMINATIM_USER_AGENT:-real-estate-aggregator/1.0}
       GATEWAY_SHARED_SECRET: ${LISTING_GATEWAY_SECRET:?Set LISTING_GATEWAY_SECRET in the root .env file}
@@ -217,6 +218,7 @@ services:
       MONGODB_URL: mongodb://search_app:${SEARCH_MONGO_PASSWORD:?Set SEARCH_MONGO_PASSWORD in the root .env file}@mongo:27017/search_catalog?authSource=search_catalog
       RABBITMQ_URL: ${RABBITMQ_URL_DOCKER:?Set RABBITMQ_URL_DOCKER in the root .env file}
       GATEWAY_SHARED_SECRET: ${SEARCH_GATEWAY_SECRET:?Set SEARCH_GATEWAY_SECRET in the root .env file}
+      CORS_ORIGINS: ${SEARCH_CORS_ORIGINS:-https://mieroventure.ru}
     volumes:
       - public_uploads:/public_uploads:ro
     depends_on:
@@ -367,7 +369,7 @@ services:
       UID_ENCRYPTION_KEY: ${TINODE_UID_ENCRYPTION_KEY:?Set TINODE_UID_ENCRYPTION_KEY in the root .env file}
       AUTH_TOKEN_KEY: ${TINODE_AUTH_TOKEN_KEY:?Set TINODE_AUTH_TOKEN_KEY in the root .env file}
       MEDIA_HANDLER: fs
-      FS_CORS_ORIGINS: '["http://localhost:8080"]'
+      FS_CORS_ORIGINS: ${TINODE_CORS_ORIGINS:-'["https://mieroventure.ru"]'}
       WAIT_FOR: postgres:5432
       TINODE_DB_PASSWORD: ${TINODE_DB_PASSWORD:?Set TINODE_DB_PASSWORD in the root .env file}
       TINODE_AUTH_BRIDGE_SECRET: ${TINODE_AUTH_BRIDGE_SECRET:?Set TINODE_AUTH_BRIDGE_SECRET in the root .env file}

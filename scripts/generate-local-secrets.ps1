@@ -152,6 +152,90 @@ if ($userLine -and $passLine -and ($Rotate -or $rabbitUrlIndex -lt 0 -or $lines[
 
 $encoding = [System.Text.UTF8Encoding]::new($false)
 [System.IO.File]::WriteAllLines($envPath, $lines, $encoding)
+
+# ---------------------------------------------------------------------------
+# Propagate derived values from the root .env into each service's .env.
+# RABBITMQ_URL and GATEWAY_SHARED_SECRET are shared between the root .env and the
+# per-service .env files; keeping a single source of truth (the root .env) avoids
+# stale placeholders like "change-this-password" and "replace-with-...".
+# ---------------------------------------------------------------------------
+function Get-EnvValue {
+    param([string[]]$Lines, [string]$Name)
+    $line = $Lines | Where-Object { $_ -match ('^' + [regex]::Escape($Name) + '\s*=') } | Select-Object -First 1
+    if (-not $line) { return $null }
+    return ($line -split '=', 2)[1]
+}
+
+function Set-EnvLine {
+    # Replaces or appends a KEY=value line in a service .env, preserving comments and layout.
+    param([string[]]$FileLines, [string]$Name, [string]$Value)
+    $pattern = '^' + [regex]::Escape($Name) + '\s*='
+    $found = $false
+    $result = [System.Collections.Generic.List[string]]::new()
+    foreach ($line in $FileLines) {
+        if ($line -match $pattern) {
+            if (-not $found) { $result.Add("$Name=$Value"); $found = $true }
+            # drop any duplicate occurrences
+        } else {
+            $result.Add($line)
+        }
+    }
+    if (-not $found) { $result.Add("$Name=$Value") }
+    return ,$result.ToArray()
+}
+
+$rabbitmqUrlDocker = Get-EnvValue -Lines $lines -Name 'RABBITMQ_URL_DOCKER'
+# Service files use the plain RABBITMQ_URL name for the same broker address.
+$serviceRabbitmqUrl = $rabbitmqUrlDocker
+if (-not $serviceRabbitmqUrl) {
+    $rmqUser = Get-EnvValue -Lines $lines -Name 'RABBITMQ_DEFAULT_USER'
+    $rmqPass = Get-EnvValue -Lines $lines -Name 'RABBITMQ_DEFAULT_PASS'
+    if ($rmqUser -and $rmqPass) {
+        $serviceRabbitmqUrl = "amqp://$([uri]::EscapeDataString($rmqUser)):$([uri]::EscapeDataString($rmqPass))@rabbitmq:5672/"
+    }
+}
+
+# Every service .env that carries a RABBITMQ_URL gets the shared broker address.
+$rabbitmqServices = @(
+    'auth-service/.env', 'listing-service/.env', 'search-service/.env',
+    'messaging-service/.env', 'moderation-service/.env', 'notification-service/.env',
+    'parsers/.env', 'analytic-scripts/.env', 'analytic-ai/.env'
+)
+
+# Service .env path -> hashtable of KEY -> root .env variable name to copy from.
+$serviceEnvRoot = @{
+    'auth-service/.env'          = @{ 'GATEWAY_SHARED_SECRET' = 'AUTH_GATEWAY_SECRET'; 'MODERATION_SERVICE_SHARED_SECRET' = 'AUTH_MODERATION_SECRET' }
+    'listing-service/.env'       = @{ 'GATEWAY_SHARED_SECRET' = 'LISTING_GATEWAY_SECRET'; 'MODERATION_SERVICE_SHARED_SECRET' = 'LISTING_MODERATION_SECRET' }
+    'search-service/.env'        = @{ 'GATEWAY_SHARED_SECRET' = 'SEARCH_GATEWAY_SECRET' }
+    'messaging-service/.env'     = @{ 'GATEWAY_SHARED_SECRET' = 'MESSAGING_GATEWAY_SECRET' }
+    'moderation-service/.env'    = @{ 'GATEWAY_SHARED_SECRET' = 'MODERATION_GATEWAY_SECRET'; 'AUTH_MODERATION_SECRET' = 'AUTH_MODERATION_SECRET'; 'LISTING_MODERATION_SECRET' = 'LISTING_MODERATION_SECRET' }
+    'notification-service/.env'  = @{ 'GATEWAY_SHARED_SECRET' = 'NOTIFICATION_GATEWAY_SECRET'; 'NOTIFICATION_SERVICE_SHARED_SECRET' = 'AUTH_NOTIFICATION_SECRET' }
+}
+
+foreach ($serviceEnv in ($rabbitmqServices + $serviceEnvRoot.Keys | Sort-Object -Unique)) {
+    $servicePath = Join-Path (Split-Path -Parent $envPath) $serviceEnv
+    if (-not (Test-Path -LiteralPath $servicePath)) { continue }
+    $serviceLines = [System.Collections.Generic.List[string]]::new()
+    $serviceLines.AddRange([string[]](Get-Content -LiteralPath $servicePath))
+    $arr = $serviceLines.ToArray()
+
+    if ($rabbitmqServices -contains $serviceEnv -and $serviceRabbitmqUrl) {
+        $arr = (Set-EnvLine -FileLines $arr -Name 'RABBITMQ_URL' -Value $serviceRabbitmqUrl)
+    }
+
+    if ($serviceEnvRoot.ContainsKey($serviceEnv)) {
+        foreach ($key in $serviceEnvRoot[$serviceEnv].Keys) {
+            $rootVar = $serviceEnvRoot[$serviceEnv][$key]
+            $value = Get-EnvValue -Lines $lines -Name $rootVar
+            if ($value) {
+                $arr = (Set-EnvLine -FileLines $arr -Name $key -Value $value)
+            }
+        }
+    }
+
+    [System.IO.File]::WriteAllLines($servicePath, $arr, $encoding)
+}
+
 if ($IsWindows) {
     $currentUser = [System.Security.Principal.WindowsIdentity]::GetCurrent().Name
     & icacls.exe $envPath /inheritance:r /grant:r "${currentUser}:(F)" | Out-Null

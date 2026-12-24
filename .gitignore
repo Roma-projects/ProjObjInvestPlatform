@@ -84,3 +84,6 @@ Thumbs.db
 /CHANGELOG.md
 /ACT_LOG.md
 /TASKS_LOG.md
+
+# Local hosting/deploy playbook (environment-specific steps stay out of Git).
+/hosting.md
